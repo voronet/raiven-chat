@@ -31,6 +31,12 @@ details.think{color:var(--mut);font-size:13px;margin-bottom:6px}details.think pr
 #comp{border-top:1px solid var(--line);padding:12px 16px}#comp>div{max-width:820px;margin:0 auto;display:flex;gap:8px;align-items:flex-end}
 #in{resize:none;max-height:200px}dialog{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;width:420px}
 ::backdrop{background:#000a}
+select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px}
+#chips{flex-wrap:wrap;margin-bottom:6px}#chips:empty{display:none}
+.chip{display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:3px 8px;font-size:13px}
+.chip img{height:34px;border-radius:4px}.chip b{cursor:pointer;color:var(--mut)}
+.m .thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}.m .thumbs img{max-height:120px;border-radius:8px;border:1px solid var(--line)}
+.stat{color:var(--mut);font-size:12px;margin-top:4px}
 </style></head><body>
 
 <div id="auth" hidden><form id="af">
@@ -51,7 +57,12 @@ details.think{color:var(--mut);font-size:13px;margin-bottom:6px}details.think pr
   <div id="main">
     <div id="banner" class="mut">Checking model status…</div>
     <div id="msgs"></div>
-    <div id="comp"><div><textarea id="in" rows="1" placeholder="Message rAIven…"></textarea><button id="send">Send</button></div></div>
+    <div id="comp"><div id="chips"></div><div>
+      <button class="ghost" id="att" title="Attach images or files">📎</button>
+      <input type="file" id="fi" multiple hidden accept="image/*,.pdf,.txt,.md,.csv,.json,.log,.py,.js,.ts,.html,.css,.c,.cpp,.h,.java,.go,.rs,.sh,.yaml,.yml,.toml,.xml,.sql">
+      <textarea id="in" rows="1" placeholder="Message rAIven…"></textarea>
+      <select id="effort" title="Reasoning effort"><option value="off">Think: off</option><option value="low">Think: low</option><option value="high" selected>Think: high</option><option value="xhigh">Think: extra high</option></select>
+      <button id="send">Send</button></div></div>
   </div>
 </div>
 
@@ -89,11 +100,12 @@ function enter(){show('app');$('#who').textContent=me.username;$('#adminlink').h
 // ---- model status (visible before sending)
 async function poll(){try{const s=await(await api('/api/status')).json();const b=$('#banner');
   $('#send').disabled=busy||s.model!=='online';
+  const tl=(s.decode_tps?` · last reply ${s.decode_tps} tok/s`:'')+(s.prefill_tps?` · prompt reading ${s.prefill_tps} tok/s`:'');
   if(s.model==='offline'){b.style.color='var(--bad)';b.textContent='🔴 The AI box is offline — messages can\'t be sent right now'}
   else if(s.model==='loading'){b.style.color='var(--warn)';b.textContent='🟡 The AI box is starting up (loading the model) — try again in a minute'}
-  else if(s.prefilling){b.style.color='var(--warn)';b.textContent=`⏳ Model is reading a prompt${s.waiting?` · ${s.waiting} waiting`:''} — yours will queue${s.generating?` · ${s.generating} replying`:''}`}
-  else if(s.generating){b.style.color='var(--ok)';b.textContent=`✍️ ${s.generating} reply${s.generating>1?'ies':''} generating — ready for your prompt (replies may be a bit slower)`}
-  else{b.style.color='var(--ok)';b.textContent='✅ Model is idle — go ahead'}}catch(e){if(e.status===401)show('auth')}}
+  else if(s.prefilling){b.style.color='var(--warn)';b.textContent=`⏳ Model is reading a prompt${s.waiting?` · ${s.waiting} waiting`:''} — yours will queue${s.generating?` · ${s.generating} replying`:''}${tl}`}
+  else if(s.generating){b.style.color='var(--ok)';b.textContent=`✍️ ${s.generating} reply${s.generating>1?'ies':''} generating — ready for your prompt (replies may be a bit slower)${tl}`}
+  else{b.style.color='var(--ok)';b.textContent='✅ Model is idle — go ahead'+tl}}catch(e){if(e.status===401)show('auth')}}
 
 // ---- chats
 async function loadChats(){const l=await(await api('/api/chats')).json();const el=$('#list');el.innerHTML='';
@@ -103,24 +115,28 @@ async function loadChats(){const l=await(await api('/api/chats')).json();const e
       await api('/api/chats/'+c.id,{method:'DELETE'});if(chatId===c.id)newChat();loadChats()};el.appendChild(d)}}
 function newChat(){chatId=null;$('#msgs').innerHTML='<div class="note" style="text-align:center;margin-top:20vh">Hi, I\'m rAIven. Ask me anything.</div>'}
 async function openChat(id){if(busy)return;const ms=await(await api('/api/chats/'+id)).json();chatId=id;$('#msgs').innerHTML='';
-  for(const m of ms){if(m.role==='user')addUser(m.content);else{const a=addAsst();
+  for(const m of ms){if(m.role==='user')addUser(m.content,m.files||[],m.images||[]);else{const a=addAsst();if(m.stats)a.stat.textContent=statLine(m.stats);
     if(m.skill){a.note.textContent=`🔎 ${m.skill.name}: ${Object.values(m.skill.args).join(', ')}`;srcs(a,m.skill.sources)}
     if(m.reasoning){a.think.hidden=false;a.think.querySelector('pre').textContent=m.reasoning}a.body.innerHTML=md(m.content)}}
   loadChats();scroll()}
 const scroll=()=>{const m=$('#msgs');m.scrollTop=m.scrollHeight};
-function addUser(t){const d=document.createElement('div');d.className='m user';d.innerHTML='<div class="r">You</div><div class="b"></div>';
-  d.lastChild.textContent=t;if($('#msgs .note[style]'))$('#msgs').innerHTML='';$('#msgs').appendChild(d);scroll()}
+function addUser(t,files=[],images=[]){const d=document.createElement('div');d.className='m user';d.innerHTML='<div class="r">You</div><div class="b"></div>';
+  const b=d.lastChild;if(images.length){const th=document.createElement('div');th.className='thumbs';images.forEach(u=>{const i=document.createElement('img');i.src=u;th.appendChild(i)});b.appendChild(th)}
+  files.forEach(f=>{const c=document.createElement('div');c.className='note';c.textContent='📄 '+f.name;b.appendChild(c)});
+  b.appendChild(document.createTextNode(t));if($('#msgs .note[style]'))$('#msgs').innerHTML='';$('#msgs').appendChild(d);scroll()}
 function addAsst(){const d=document.createElement('div');d.className='m';
-  d.innerHTML='<div class="r">rAIven</div><div class="note"></div><details class="think" hidden><summary>Thinking</summary><pre></pre></details><div class="b"></div><div class="srcs note"></div>';
-  $('#msgs').appendChild(d);return{note:d.children[1],think:d.children[2],body:d.children[3],srcs:d.children[4]}}
+  d.innerHTML='<div class="r">rAIven</div><div class="note"></div><details class="think" hidden><summary>Thinking</summary><pre></pre></details><div class="b"></div><div class="srcs note"></div><div class="stat"></div>';
+  $('#msgs').appendChild(d);return{note:d.children[1],think:d.children[2],body:d.children[3],srcs:d.children[4],stat:d.children[5]}}
+const statLine=s=>`⚡ ${s.decode_tps?s.decode_tps.toFixed(1):'–'} tok/s decode · ${fmt(s.completion_tokens)} tokens · first token ${s.ttft.toFixed(1)}s`+(s.prefill_tps?` · prompt ${s.prefill_tps.toFixed(0)} tok/s (${fmt(s.prompt_tokens)} in)`:'')+` · thinking: ${s.effort}`;
 function srcs(a,s){a.srcs.innerHTML='';if(!s||!s.length)return;a.srcs.append('Sources: ');
   s.forEach((x,i)=>{const l=document.createElement('a');l.href=x.url;l.target='_blank';l.rel='noopener';l.style.color='var(--acc)';l.textContent=x.title||x.url;a.srcs.append(l);if(i<s.length-1)a.srcs.append(' · ')})}
 
 // ---- send
-async function send(){const text=$('#in').value.trim();if(!text||busy)return;busy=true;$('#send').disabled=true;$('#in').value='';
-  addUser(text);const a=addAsst();let out='',th='',raf=0;
+async function send(){const text=$('#in').value.trim();const imgs=att.filter(a=>a.kind==='image').map(a=>a.url),fl=att.filter(a=>a.kind==='file').map(a=>({name:a.name,text:a.text}));
+  if((!text&&!imgs.length&&!fl.length)||busy)return;busy=true;$('#send').disabled=true;$('#in').value='';$('#in').style.height='auto';att=[];chips();
+  addUser(text||'Please take a look at the attached.',fl,imgs);const a=addAsst();let out='',th='',raf=0;
   const paint=()=>{raf=0;a.body.innerHTML=md(out);scroll()};
-  try{const r=await api('/api/chat',{method:'POST',body:JSON.stringify({chat_id:chatId,message:text})});
+  try{const r=await api('/api/chat',{method:'POST',body:JSON.stringify({chat_id:chatId,message:text,effort:$('#effort').value,images:imgs,files:fl})});
     const rd=r.body.getReader(),dc=new TextDecoder();let buf='';
     for(;;){const{value,done}=await rd.read();if(done)break;buf+=dc.decode(value,{stream:true});let i;
       while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+1);if(!line.trim())continue;const e=JSON.parse(line);
@@ -132,7 +148,8 @@ async function send(){const text=$('#in').value.trim();if(!text||busy)return;bus
         else if(e.type==='skill_error')a.note.textContent='⚠️ Search failed, answering without it';
         else if(e.type==='think'){a.note.textContent='💭 Thinking…';th+=e.t;a.think.hidden=false;a.think.querySelector('pre').textContent=th}
         else if(e.type==='delta'){a.note.textContent='';out+=e.t;if(!raf)raf=requestAnimationFrame(paint)}
-        else if(e.type==='done')setUsage({tok_in:e.tok_in,tok_out:e.tok_out});
+        else if(e.type==='stats')a.stat.textContent=`⚡ ${e.tps} tok/s decode · ${fmt(e.n)} tokens so far`;
+        else if(e.type==='done'){setUsage({tok_in:e.tok_in,tok_out:e.tok_out});a.stat.textContent=statLine(e.stats)}
         else if(e.type==='error')a.note.textContent='⚠️ '+e.error}}
     paint();if(!out&&!th&&!a.note.textContent)a.note.textContent='(no reply)'}
   catch(err){a.note.textContent='⚠️ '+err.message}
@@ -140,6 +157,27 @@ async function send(){const text=$('#in').value.trim();if(!text||busy)return;bus
 $('#send').onclick=send;$('#new').onclick=()=>{if(!busy){newChat();loadChats()}};
 $('#in').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}});
 $('#in').addEventListener('input',e=>{e.target.style.height='auto';e.target.style.height=e.target.scrollHeight+'px'});
+
+// ---- attachments & effort
+let att=[];
+try{$('#effort').value=localStorage.getItem('effort')||'high'}catch{}
+$('#effort').onchange=()=>{try{localStorage.setItem('effort',$('#effort').value)}catch{}};
+function chips(){const c=$('#chips');c.innerHTML='';att.forEach((a,i)=>{const d=document.createElement('div');d.className='chip';
+  if(a.kind==='image'){const im=document.createElement('img');im.src=a.url;d.appendChild(im)}
+  d.append(a.name+' ');const x=document.createElement('b');x.textContent='✕';x.onclick=()=>{att.splice(i,1);chips()};d.appendChild(x);c.appendChild(d)})}
+async function shrink(f){const bm=await createImageBitmap(f),sc=Math.min(1,1280/Math.max(bm.width,bm.height)),c=document.createElement('canvas');
+  c.width=Math.round(bm.width*sc);c.height=Math.round(bm.height*sc);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bm,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.82)}
+const b64=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=no;r.readAsDataURL(f)});
+async function addFiles(list){for(const f of list){try{
+  if(f.type.startsWith('image/')){if(att.filter(a=>a.kind==='image').length>=4)throw new Error('Max 4 images per message');att.push({kind:'image',name:f.name||'image',url:await shrink(f)})}
+  else{if(att.filter(a=>a.kind==='file').length>=3)throw new Error('Max 3 files per message');if(f.size>10e6)throw new Error(f.name+' is too large (10 MB max)');
+    let t;if(f.type==='application/pdf'||/\.pdf$/i.test(f.name))t=(await(await api('/api/extract',{method:'POST',body:JSON.stringify({name:f.name,data:await b64(f)})})).json()).text;
+    else{t=await f.text();if(t.includes('\u0000'))throw new Error(f.name+' looks like a binary file')}
+    let n=f.name;if(t.length>20000){t=t.slice(0,20000)+'\n[…truncated]';n+=' (truncated)'}att.push({kind:'file',name:n,text:t})}
+  }catch(e){alert(e.message)}}chips()}
+$('#att').onclick=()=>$('#fi').click();$('#fi').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''};
+$('#in').addEventListener('paste',e=>{const fs=[...e.clipboardData.files].filter(f=>f.type.startsWith('image/'));if(fs.length){e.preventDefault();addFiles(fs)}});
+$('#main').addEventListener('dragover',e=>e.preventDefault());$('#main').addEventListener('drop',e=>{e.preventDefault();addFiles([...e.dataTransfer.files])});
 
 // ---- report
 $('#rbtn').onclick=()=>{$('#rtext').value='';$('#rep').showModal()};

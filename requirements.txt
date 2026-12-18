@@ -4,3 +4,4 @@ httpx
 cryptography
 ddgs
 beautifulsoup4
+pypdf
