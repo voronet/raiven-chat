@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>rAIven admin</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--fg:#e6e8ee;--mut:#8b93a7;--acc:#7c9cff;--ok:#4cc38a;--warn:#f5a524;--bad:#ef5350}
+body{margin:0;padding:24px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif}
+h1,h2{margin:0 0 12px}a{color:var(--acc)}.mut{color:var(--mut)}
+.w{overflow-x:auto;margin-bottom:28px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;min-width:640px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;white-space:nowrap}th{color:var(--mut);font-weight:500}
+td.wrap{white-space:pre-wrap;min-width:220px}tr:last-child td{border-bottom:0}
+button{background:var(--acc);color:#0b0d12;border:0;border-radius:6px;padding:4px 9px;cursor:pointer;font-weight:600;margin:1px}
+button.g{background:transparent;color:var(--fg);border:1px solid var(--line)}button.r{background:var(--bad);color:#fff}
+.pending{color:var(--warn)}.approved{color:var(--ok)}.denied{color:var(--bad)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--line);margin-right:6px}.dot.on{background:var(--ok)}
+.dot.gen{background:var(--ok);animation:p 1s infinite}@keyframes p{50%{opacity:.25}}
+#model{margin:0 0 16px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+@media (max-width:640px){body{padding:14px}}
+</style></head><body>
+<h1>rAIven admin</h1><p><a href="/">← Back to chat</a> · <span class="mut" id="err"></span></p>
+<div id="model" class="mut">Connecting…</div>
+<h2>Live activity</h2>
+<div class="w"><table><thead><tr><th>User</th><th>IP</th><th>Doing</th><th>Effort</th><th>Elapsed</th><th>Decode tok/s</th><th>Tokens</th><th>Chat</th><th></th></tr></thead><tbody id="live"></tbody></table></div>
+<h2>Users</h2>
+<div class="w"><table><thead><tr><th>User</th><th>Status</th><th>Last active</th><th>Last IP</th><th>Device</th><th>Input tokens</th><th>Output tokens</th><th>Chats</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
+<h2>Reports</h2>
+<div class="w"><table><thead><tr><th>From</th><th>When</th><th>Report</th><th></th></tr></thead><tbody id="reps"></tbody></table></div>
+<script>
+const $=s=>document.querySelector(s),fmt=n=>n.toLocaleString();
+async function api(p,o={}){const r=await fetch(p,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...o});
+  if(!r.ok){let m=r.statusText;try{m=(await r.json()).detail||m}catch{}if(r.status===401)location.href='/';throw new Error(m)}return r.json()}
+const ago=t=>{if(!t)return 'never';const s=Date.now()/1000-t;return s<90?'just now':s<5400?Math.round(s/60)+' min ago':s<129600?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const dev=ua=>{if(!ua)return '–';const os=/iPhone|iPad/.test(ua)?'iOS':/Android/.test(ua)?'Android':/Windows/.test(ua)?'Windows':/Mac OS/.test(ua)?'macOS':/Linux/.test(ua)?'Linux':'?';
+  const br=/Edg\//.test(ua)?'Edge':/Firefox\//.test(ua)?'Firefox':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':'?';return br+' · '+os};
+async function act(id,body){try{await api('/api/admin/users/'+id,{method:'POST',body:JSON.stringify(body)});load(true)}catch(e){$('#err').textContent=e.message}}
+
+// ---- live activity (1 s)
+let genUsers=new Set();
+async function liveTick(){try{const d=await api('/api/admin/live'),s=d.state;$('#err').textContent='';
+  const tot=d.jobs.reduce((a,j)=>a+(j.tps||0),0);
+  $('#model').innerHTML=`Model <b style="color:var(--${s.model==='online'?'ok':s.model==='loading'?'warn':'bad'})">${esc(s.model)}</b> · ${s.prefilling?'reading a prompt':'not prefilling'} · ${s.waiting} queued · ${s.generating} decoding`
+    +` · live total <b>${tot.toFixed(1)}</b> tok/s · last reply ${s.decode_tps??'–'} tok/s · last prompt read ${s.prefill_tps??'–'} tok/s`;
+  genUsers=new Set(d.jobs.map(j=>j.user));
+  $('#live').innerHTML=d.jobs.length?d.jobs.map(j=>`<tr><td>${esc(j.user)}</td><td>${esc(j.ip)}</td><td>${esc(j.phase)}</td><td>${esc(j.effort)}</td><td>${j.elapsed.toFixed(0)}s</td>
+    <td>${j.tps!=null?j.tps.toFixed(1):'–'}</td><td>${fmt(j.tokens)}</td><td class="mut">${esc(j.cid.slice(0,6))}</td><td><button class="r" data-stop="${esc(j.cid)}">Stop</button></td></tr>`).join('')
+    :'<tr><td colspan=9 class=mut>Nobody is generating right now.</td></tr>'}
+  catch(e){$('#err').textContent=e.message}}
+$('#live').onclick=async e=>{const c=e.target.dataset.stop;if(!c)return;try{await api('/api/admin/jobs/'+c+'/stop',{method:'POST'});liveTick()}catch(err){$('#err').textContent=err.message}};
+
+// ---- users + reports (5 s, re-rendered only when something changed)
+let sig='',lastRender=0;
+async function load(force){
+  const us=await api('/api/admin/users'),rs=await api('/api/admin/reports');
+  const s=JSON.stringify([us,rs]);if(!force&&s===sig&&Date.now()-lastRender<30000)return;sig=s;lastRender=Date.now();
+  $('#users').innerHTML='';
+  for(const u of us){const tr=document.createElement('tr'),on=u.last_active&&Date.now()/1000-u.last_active<60;
+    tr.innerHTML=`<td><span class="dot ${genUsers.has(u.username)?'gen':on?'on':''}"></span>${esc(u.username)}${u.is_admin?' <span class=mut>(admin)</span>':''}</td><td class="${u.status}">${u.status}</td><td>${ago(u.last_active)}</td>
+    <td>${esc(u.last_ip||'–')}</td><td class="mut" title="${esc(u.last_ua)}">${esc(dev(u.last_ua))}</td>
+    <td>${fmt(u.tok_in)} / ${fmt(u.lim_in)}</td><td>${fmt(u.tok_out)} / ${fmt(u.lim_out)}</td><td>${u.chats}</td><td></td>`;
+    const c=tr.lastChild,b=(t,cls,f)=>{const x=document.createElement('button');x.textContent=t;x.className=cls||'';x.onclick=f;c.appendChild(x)};
+    if(u.status!=='approved')b('Approve','',()=>act(u.id,{action:'approve'}));
+    if(u.status!=='denied'&&!u.is_admin)b('Deny','g',()=>act(u.id,{action:'deny'}));
+    b('Password','g',()=>{const p=prompt('New password for '+u.username+' (min 6 chars):');if(p)act(u.id,{action:'password',password:p})});
+    b('Limits','g',()=>{const i=prompt('Input token limit',u.lim_in);if(i===null)return;const o=prompt('Output token limit',u.lim_out);if(o===null)return;act(u.id,{action:'limits',lim_in:+i,lim_out:+o})});
+    b('Reset usage','g',()=>act(u.id,{action:'reset_usage'}));
+    if(!u.is_admin)b('Delete','r',()=>{if(confirm('Delete '+u.username+' and all their chats?'))act(u.id,{action:'delete'})});
+    $('#users').appendChild(tr)}
+  $('#reps').innerHTML='';
+  for(const r of rs){const tr=document.createElement('tr');tr.style.opacity=r.resolved?.5:1;
+    tr.innerHTML=`<td>${esc(r.username)}</td><td>${ago(r.created)}</td><td class="wrap">${esc(r.text)}</td><td></td>`;
+    if(!r.resolved){const x=document.createElement('button');x.textContent='Resolve';x.onclick=async()=>{await api('/api/admin/reports/'+r.id+'/resolve',{method:'POST'});load(true)};tr.lastChild.appendChild(x)}
+    $('#reps').appendChild(tr)}
+  if(!rs.length)$('#reps').innerHTML='<tr><td colspan=4 class=mut>No reports.</td></tr>'}
+liveTick().then(()=>load(true));setInterval(liveTick,1000);setInterval(()=>load().catch(()=>{}),5000);
+</script></body></html>

@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>rAIven</title>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--fg:#e6e8ee;--mut:#8b93a7;--acc:#7c9cff;--ok:#4cc38a;--warn:#f5a524;--bad:#ef5350}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;height:100vh;height:100dvh;overflow:hidden}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:var(--acc);color:#0b0d12;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:600}
+button.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}button:disabled{opacity:.5;cursor:default}
+button.stop{background:var(--bad);color:#fff}
+input,textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;width:100%;font-size:16px}
+#auth{display:grid;place-items:center;height:100%;padding:16px}
+#auth form{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;width:340px;max-width:100%;display:grid;gap:12px}
+#auth h1{margin:0;font-size:26px}.mut{color:var(--mut);font-size:13px}.err{color:var(--bad)}.okmsg{color:var(--ok)}
+#app{display:flex;height:100%}
+#side{width:270px;flex:none;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:12px;gap:8px}
+#list{flex:1;overflow:auto;display:grid;gap:2px;align-content:start}
+.ci{display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:8px;cursor:pointer;font-size:14px}
+.ci:hover,.ci.on{background:var(--bg)}.ci span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ci b{color:var(--mut);font-weight:400;padding:0 4px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.25}}
+#main{flex:1;display:flex;flex-direction:column;min-width:0}
+#top{display:none;align-items:center;gap:8px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top));border-bottom:1px solid var(--line);background:var(--panel)}
+#top b{flex:1;text-align:center}
+#banner{padding:8px 16px;font-size:13px;border-bottom:1px solid var(--line);background:var(--panel)}
+#msgs{flex:1;overflow:auto;padding:20px 16px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.m{max-width:820px;margin:0 auto 18px}.m .r{font-size:12px;color:var(--mut);margin-bottom:2px}
+.m.user .b{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.b{overflow-wrap:anywhere}.b p{margin:.4em 0}.b pre{background:#0a0c10;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto}
+.b table{display:block;overflow:auto;border-collapse:collapse}.b td,.b th{border:1px solid var(--line);padding:4px 8px}.b img{max-width:100%}
+.b code{font-family:ui-monospace,monospace;font-size:13px}.b a{color:var(--acc)}
+details.think{color:var(--mut);font-size:13px;margin-bottom:6px}details.think pre{white-space:pre-wrap;margin:6px 0;font-family:inherit;max-height:40vh;overflow:auto}
+.note{color:var(--mut);font-size:13px;margin:4px 0}
+#comp{border-top:1px solid var(--line);padding:10px 16px;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+#comp .w{max-width:820px;margin:0 auto}
+#comp .tools{display:flex;gap:8px;align-items:center;margin-top:8px}#comp .tools .sp{flex:1}
+#in{resize:none;max-height:200px;display:block}
+dialog{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;width:min(420px,92vw)}
+::backdrop{background:#000a}
+select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px;font-size:14px}
+#chips{display:flex;gap:6px;flex-wrap:wrap}#chips:empty{display:none}#chips{margin-bottom:6px}
+.chip{display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:3px 8px;font-size:13px;max-width:100%}
+.chip img{height:34px;border-radius:4px}.chip b{cursor:pointer;color:var(--mut);padding:0 4px}
+.m .thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}.m .thumbs img{max-height:120px;max-width:100%;border-radius:8px;border:1px solid var(--line)}
+.stat{color:var(--mut);font-size:12px;margin-top:4px}
+#scrim{display:none}
+@media (max-width:760px){
+  #top{display:flex}
+  #side{position:fixed;z-index:30;left:0;top:0;bottom:0;width:84vw;max-width:310px;transform:translateX(-102%);transition:transform .2s;
+    padding-top:max(12px,env(safe-area-inset-top));padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  #side.open{transform:none}
+  #scrim.open{display:block;position:fixed;inset:0;background:#0008;z-index:20}
+  #msgs{padding:14px 12px}#comp{padding:8px 12px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  .ci{padding:12px 10px}#banner{padding:6px 12px;font-size:12px}
+  #send{padding:10px 18px}
+}
+</style></head><body>
+
+<div id="auth" hidden><form id="af">
+  <h1>rAIven</h1><div class="mut" id="amode">Log in to continue</div>
+  <input id="u" placeholder="Username" autocomplete="username" autocapitalize="none" required>
+  <input id="p" type="password" placeholder="Password" autocomplete="current-password" required>
+  <button id="asub">Log in</button><div id="amsg" class="mut"></div>
+  <a href="#" id="atog" class="mut">Need access? Request an account</a>
+</form></div>
+
+<div id="app" hidden>
+  <div id="side">
+    <button id="new">+ New chat</button><div id="list"></div>
+    <div class="mut" id="usage"></div>
+    <div class="mut"><span id="who"></span> · <a href="/admin" id="adminlink" hidden style="color:var(--acc)">Admin</a></div>
+    <div style="display:flex;gap:6px"><button class="ghost" id="rbtn" style="flex:1">Report a problem</button><button class="ghost" id="out">Log out</button></div>
+  </div>
+  <div id="scrim"></div>
+  <div id="main">
+    <div id="top"><button class="ghost" id="menu" aria-label="Chats">☰</button><b>rAIven</b><button class="ghost" id="new2" aria-label="New chat">＋</button></div>
+    <div id="banner" class="mut">Checking model status…</div>
+    <div id="msgs"></div>
+    <div id="comp"><div class="w"><div id="chips"></div>
+      <textarea id="in" rows="1" placeholder="Message rAIven…"></textarea>
+      <div class="tools">
+        <button class="ghost" id="att" title="Attach images or files">📎</button>
+        <input type="file" id="fi" multiple hidden accept="image/*,.pdf,.txt,.md,.csv,.json,.log,.py,.js,.ts,.html,.css,.c,.cpp,.h,.java,.go,.rs,.sh,.yaml,.yml,.toml,.xml,.sql">
+        <select id="effort" title="Reasoning effort"><option value="off">Think: off</option><option value="low">Think: low</option><option value="high" selected>Think: high</option><option value="xhigh">Think: extra high</option></select>
+        <span class="sp"></span>
+        <button id="send">Send</button>
+      </div></div></div>
+  </div>
+</div>
+
+<dialog id="rep"><form method="dialog" style="display:grid;gap:10px">
+  <b>Report a problem</b><textarea id="rtext" rows="5" placeholder="What went wrong?"></textarea>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="ghost" value="x">Cancel</button><button id="rsend" value="go">Send</button></div>
+</form></dialog>
+
+<script>
+const $=s=>document.querySelector(s);
+let me=null,chatId=null,signup=false,pollT=null,mine=new Set(),modelOnline=false,ctl=null,viewTok=0,live=false,liveCid=null,lastByte=0,opening=false,att=[];
+async function api(p,o={}){const r=await fetch(p,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...o});
+  if(!r.ok){let m=r.statusText;try{m=(await r.json()).detail||m}catch{}const e=new Error(m);e.status=r.status;throw e}return r}
+const md=t=>DOMPurify.sanitize(marked.parse(t||''));
+const fmt=n=>n.toLocaleString();
+const newId=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(b=>b.toString(16).padStart(2,'0')).join('');
+function show(v){$('#auth').hidden=v!=='auth';$('#app').hidden=v!=='app'}
+function setChat(id){chatId=id;try{id?localStorage.setItem('lastChat',id):localStorage.removeItem('lastChat')}catch{}}
+const isGen=id=>!!id&&(mine.has(id)||(live&&liveCid===id));
+function updateBtn(){const g=isGen(chatId),b=$('#send');b.textContent=g?'■ Stop':'Send';b.classList.toggle('stop',g);b.disabled=!g&&!modelOnline}
+function abortStream(){if(ctl)ctl.abort();ctl=new AbortController();live=false}
+const closeDrawer=()=>{$('#side').classList.remove('open');$('#scrim').classList.remove('open')};
+$('#menu').onclick=()=>{$('#side').classList.add('open');$('#scrim').classList.add('open')};$('#scrim').onclick=closeDrawer;
+
+// ---- auth
+$('#atog').onclick=e=>{e.preventDefault();signup=!signup;
+  $('#amode').textContent=signup?'Request access — the admin will approve you':'Log in to continue';
+  $('#asub').textContent=signup?'Request access':'Log in';
+  $('#atog').textContent=signup?'Already approved? Log in':'Need access? Request an account';
+  $('#p').autocomplete=signup?'new-password':'current-password';$('#amsg').textContent=''};
+$('#af').onsubmit=async e=>{e.preventDefault();const m=$('#amsg');m.className='mut';m.textContent='…';
+  try{await api(signup?'/api/signup':'/api/login',{method:'POST',body:JSON.stringify({username:$('#u').value,password:$('#p').value})});
+    if(signup){m.className='okmsg';m.textContent='Request sent. You can log in once the admin approves it.'}else init()}
+  catch(err){m.className='err';m.textContent=err.message}};
+$('#out').onclick=async()=>{await api('/api/logout',{method:'POST'});clearInterval(pollT);abortStream();try{localStorage.removeItem('lastChat')}catch{}show('auth')};
+
+async function init(){try{me=await(await api('/api/me')).json();enter()}catch{show('auth')}}
+function setUsage(d){Object.assign(me,d);$('#usage').innerHTML=`Input ${fmt(me.tok_in)} / ${fmt(me.lim_in)}<br>Output ${fmt(me.tok_out)} / ${fmt(me.lim_out)}`}
+function enter(){show('app');$('#who').textContent=me.username;$('#adminlink').hidden=!me.is_admin;setUsage(me);
+  let last=null;try{last=localStorage.getItem('lastChat')}catch{}
+  poll().then(()=>{if(last)openChat(last,true);else newChat()});loadChats();
+  clearInterval(pollT);pollT=setInterval(poll,2000)}
+
+// ---- model status (visible before sending)
+async function poll(){try{const s=await(await api('/api/status')).json();const b=$('#banner');
+  const prev=mine;mine=new Set(s.mine||[]);modelOnline=s.model==='online';
+  const tl=(s.decode_tps?` · last reply ${s.decode_tps} tok/s`:'')+(s.prefill_tps?` · prompt reading ${s.prefill_tps} tok/s`:'');
+  if(s.model==='offline'){b.style.color='var(--bad)';b.textContent='🔴 The AI box is offline — messages can\'t be sent right now'}
+  else if(s.model==='loading'){b.style.color='var(--warn)';b.textContent='🟡 The AI box is starting up (loading the model) — try again in a minute'}
+  else if(s.prefilling){b.style.color='var(--warn)';b.textContent=`⏳ Model is reading a prompt${s.waiting?` · ${s.waiting} waiting`:''} — yours will queue${s.generating?` · ${s.generating} replying`:''}${tl}`}
+  else if(s.generating){b.style.color='var(--ok)';b.textContent=`✍️ ${s.generating} reply${s.generating>1?'ies':''} generating — ready for your prompt (replies may be a bit slower)${tl}`}
+  else{b.style.color='var(--ok)';b.textContent='✅ Model is idle — go ahead'+tl}
+  if([...prev].join()!==[...mine].join()){loadChats();
+    if(chatId&&prev.has(chatId)&&!mine.has(chatId)&&!live)openChat(chatId,true)}   // finished while we weren't watching
+  updateBtn()}catch(e){if(e.status===401)show('auth')}}
+
+// ---- chats
+async function loadChats(){let l;try{l=await(await api('/api/chats')).json()}catch{return}const el=$('#list');el.innerHTML='';
+  for(const c of l){const d=document.createElement('div');d.className='ci'+(c.id===chatId?' on':'');
+    d.innerHTML=(c.generating||mine.has(c.id)?'<i class="dot" title="Generating"></i>':'')+'<span></span><b title="Delete">✕</b>';d.querySelector('span').textContent=c.title;
+    d.onclick=()=>openChat(c.id);
+    d.lastChild.onclick=async ev=>{ev.stopPropagation();if(!confirm('Delete this chat?'+(c.generating?' This also stops the reply that is being generated.':'')))return;
+      await api('/api/chats/'+c.id,{method:'DELETE'});if(chatId===c.id)newChat();loadChats()};el.appendChild(d)}}
+function newChat(){viewTok++;abortStream();setChat(null);closeDrawer();
+  $('#msgs').innerHTML='<div class="note" style="text-align:center;margin-top:20vh">Hi, I\'m rAIven. Ask me anything.</div>';updateBtn();loadChats()}
+function renderChat(ms){const box=$('#msgs');box.innerHTML='';
+  for(const m of ms){if(m.role==='user')addUser(m.content,m.files||[],m.images||[]);else{const a=addAsst();
+    if(m.skill){a.note.textContent=`🔎 ${m.skill.name}: ${Object.values(m.skill.args).join(', ')}`;srcs(a,m.skill.sources)}
+    if(m.reasoning){a.think.hidden=false;a.think.querySelector('pre').textContent=m.reasoning}
+    a.body.innerHTML=md(m.content);
+    a.stat.textContent=m.error?'⚠️ '+m.error:(m.stats?statLine(m.stats):'')+(m.stopped?' · ⏹ stopped':'')}}
+  scroll(true)}
+async function openChat(id,quiet,tries=0){const tok=++viewTok;abortStream();live=false;opening=true;setChat(id);closeDrawer();updateBtn();
+  try{
+    let ms;try{ms=await(await api('/api/chats/'+id,{signal:ctl.signal})).json()}catch(e){if(e.name==='AbortError')return;if(e.status===404){if(tok===viewTok)newChat();return}throw e}
+    if(tok!==viewTok)return;renderChat(ms);loadChats();
+    try{const r=await api('/api/chats/'+id+'/stream',{signal:ctl.signal});if(tok!==viewTok)return;
+      const a=addAsst();opening=false;consume(r,a,id,tok)}   // still generating: replay what happened so far, then follow live
+    catch(e){if(e.name==='AbortError')return;
+      if(e.status===404&&mine.has(id)&&tries<2&&tok===viewTok){opening=false;setTimeout(()=>{if(tok===viewTok)openChat(id,true,tries+1)},500)}   // finished a moment ago
+      else if(e.status!==404)throw e}
+  }catch(e){if(tok===viewTok){$('#msgs').insertAdjacentHTML('beforeend','<div class="note err">⚠️ Couldn\'t load this chat. Retrying…</div>');if(tries<5)setTimeout(()=>{if(tok===viewTok)openChat(id,true,tries+1)},2000)}}
+  finally{if(tok===viewTok)opening=false}}
+function scroll(force){const m=$('#msgs');if(force||m.scrollHeight-m.scrollTop-m.clientHeight<160)m.scrollTop=m.scrollHeight}
+function addUser(t,files=[],images=[]){const d=document.createElement('div');d.className='m user';d.innerHTML='<div class="r">You</div><div class="b"></div>';
+  const b=d.lastChild;if(images.length){const th=document.createElement('div');th.className='thumbs';images.forEach(u=>{const i=document.createElement('img');i.src=u;th.appendChild(i)});b.appendChild(th)}
+  files.forEach(f=>{const c=document.createElement('div');c.className='note';c.textContent='📄 '+f.name;b.appendChild(c)});
+  b.appendChild(document.createTextNode(t));if($('#msgs .note[style]'))$('#msgs').innerHTML='';$('#msgs').appendChild(d);scroll(true)}
+function addAsst(){const d=document.createElement('div');d.className='m';
+  d.innerHTML='<div class="r">rAIven</div><div class="note"></div><details class="think" hidden><summary>Thinking</summary><pre></pre></details><div class="b"></div><div class="srcs note"></div><div class="stat"></div>';
+  $('#msgs').appendChild(d);return{note:d.children[1],think:d.children[2],body:d.children[3],srcs:d.children[4],stat:d.children[5]}}
+const statLine=s=>`⚡ ${s.decode_tps?s.decode_tps.toFixed(1):'–'} tok/s decode · ${fmt(s.completion_tokens)} tokens · first token ${s.ttft.toFixed(1)}s`+(s.prefill_tps?` · prompt ${s.prefill_tps.toFixed(0)} tok/s (${fmt(s.prompt_tokens)} in)`:'')+` · thinking: ${s.effort}`;
+function srcs(a,s){a.srcs.innerHTML='';if(!s||!s.length)return;a.srcs.append('Sources: ');
+  s.forEach((x,i)=>{const l=document.createElement('a');l.href=x.url;l.target='_blank';l.rel='noopener';l.style.color='var(--acc)';l.textContent=x.title||x.url;a.srcs.append(l);if(i<s.length-1)a.srcs.append(' · ')})}
+
+// ---- live stream of one reply (works for a fresh send and for re-attaching after reload / tab close)
+function handle(e,a,S,paint){const t=e.type;
+  if(t==='queued')a.note.textContent=`⏳ Queued — ${e.ahead} ahead of you`;
+  else if(t==='prefill')a.note.textContent='📖 Reading your prompt…';
+  else if(t==='skill')a.note.textContent=`🔎 Using ${e.name}: ${Object.values(e.args).join(', ')}`;
+  else if(t==='sources')srcs(a,e.sources);
+  else if(t==='skill_error')a.note.textContent='⚠️ Search failed, answering without it';
+  else if(t==='think'){a.note.textContent='💭 Thinking…';S.th+=e.t;if(a.think.hidden){a.think.hidden=false;a.think.open=true}if(!S.raf)S.raf=requestAnimationFrame(paint)}
+  else if(t==='delta'){if(!S.out&&a.think.open)a.think.open=false;a.note.textContent='';S.out+=e.t;if(!S.raf)S.raf=requestAnimationFrame(paint)}
+  else if(t==='stats')a.stat.textContent=`⚡ ${e.tps} tok/s decode · ${fmt(e.n)} tokens · ${e.el}s`;
+  else if(t==='done'){S.fin=1;setUsage({tok_in:e.tok_in,tok_out:e.tok_out});a.stat.textContent=statLine(e.stats)}
+  else if(t==='stopped'){S.fin=1;a.note.textContent='⏹ Stopped';if(e.tok_in!=null)setUsage({tok_in:e.tok_in,tok_out:e.tok_out})}
+  else if(t==='error'){S.fin=1;a.note.textContent='⚠️ '+e.error}}
+async function consume(r,a,cid,tok){
+  live=true;liveCid=cid;lastByte=Date.now();updateBtn();
+  const rd=r.body.getReader(),dc=new TextDecoder(),S={out:'',th:'',raf:0,fin:0};let buf='';
+  const paint=()=>{S.raf=0;if(tok!==viewTok)return;const m=$('#msgs'),near=m.scrollHeight-m.scrollTop-m.clientHeight<160;
+    if(S.th)a.think.querySelector('pre').textContent=S.th;if(S.out)a.body.innerHTML=md(S.out);if(near)m.scrollTop=m.scrollHeight};
+  try{for(;;){const{value,done}=await rd.read();if(done)break;lastByte=Date.now();buf+=dc.decode(value,{stream:true});let i;
+      while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+1);if(!line.trim())continue;if(tok!==viewTok)return;handle(JSON.parse(line),a,S,paint)}}}
+  catch(err){if(tok===viewTok&&err.name!=='AbortError'){a.note.textContent='⚠️ Connection lost — reconnecting…';setTimeout(()=>{if(tok===viewTok)openChat(cid,true)},1500)}return}
+  finally{if(tok===viewTok){live=false;updateBtn()}}
+  if(tok!==viewTok)return;
+  paint();loadChats();poll();
+  if(!S.fin)openChat(cid,true)}   // stream ended without a final event (server restart?) — resync from saved state
+
+// ---- send / stop
+async function send(){const text=$('#in').value.trim();const sent=att,imgs=att.filter(a=>a.kind==='image').map(a=>a.url),fl=att.filter(a=>a.kind==='file').map(a=>({name:a.name,text:a.text}));
+  if((!text&&!imgs.length&&!fl.length)||!modelOnline)return;
+  const cid=chatId||newId();if(cid!==chatId)setChat(cid);
+  abortStream();const tok=viewTok;
+  $('#in').value='';$('#in').style.height='auto';att=[];chips();closeDrawer();
+  addUser(text||'Please take a look at the attached.',fl,imgs);const a=addAsst();a.note.textContent='📨 Sending…';
+  live=true;liveCid=cid;updateBtn();
+  try{const r=await api('/api/chat',{method:'POST',signal:ctl.signal,body:JSON.stringify({chat_id:cid,message:text,effort:$('#effort').value,images:imgs,files:fl})});
+    loadChats();await consume(r,a,cid,tok)}
+  catch(err){if(err.name==='AbortError')return;
+    if(tok!==viewTok)return;live=false;updateBtn();a.note.textContent='⚠️ '+err.message;
+    if(err.status){$('#in').value=text;att=sent;chips()}}}   // rejected (offline, limit…): give the message back
+async function stop(){const id=chatId;if(!id)return;$('#send').disabled=true;
+  try{await api('/api/chats/'+id+'/stop',{method:'POST'})}catch(e){alert(e.message)}setTimeout(()=>{poll()},300)}
+$('#send').onclick=()=>isGen(chatId)?stop():send();$('#new').onclick=newChat;$('#new2').onclick=newChat;
+$('#in').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!/Android|iPhone|iPad/.test(navigator.userAgent)){e.preventDefault();if(!isGen(chatId))send()}});
+$('#in').addEventListener('input',e=>{e.target.style.height='auto';e.target.style.height=e.target.scrollHeight+'px'});
+
+// ---- come back to a reply after backgrounding / losing connection / closing the tab
+function resync(){if(document.hidden||!chatId||!me||opening)return;
+  if(isGen(chatId)&&(!live||Date.now()-lastByte>25000))openChat(chatId,true)}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){poll();resync()}});addEventListener('pageshow',resync);addEventListener('online',resync);setInterval(resync,5000);
+
+// ---- attachments & effort
+try{$('#effort').value=localStorage.getItem('effort')||'high'}catch{}
+$('#effort').onchange=()=>{try{localStorage.setItem('effort',$('#effort').value)}catch{}};
+function chips(){const c=$('#chips');c.innerHTML='';att.forEach((a,i)=>{const d=document.createElement('div');d.className='chip';
+  if(a.kind==='image'){const im=document.createElement('img');im.src=a.url;d.appendChild(im)}
+  d.append(a.name+' ');const x=document.createElement('b');x.textContent='✕';x.onclick=()=>{att.splice(i,1);chips()};d.appendChild(x);c.appendChild(d)})}
+async function shrink(f){const bm=await createImageBitmap(f),sc=Math.min(1,1280/Math.max(bm.width,bm.height)),c=document.createElement('canvas');
+  c.width=Math.round(bm.width*sc);c.height=Math.round(bm.height*sc);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bm,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.82)}
+const b64=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=no;r.readAsDataURL(f)});
+async function addFiles(list){for(const f of list){try{
+  if(f.type.startsWith('image/')){if(att.filter(a=>a.kind==='image').length>=4)throw new Error('Max 4 images per message');att.push({kind:'image',name:f.name||'image',url:await shrink(f)})}
+  else{if(att.filter(a=>a.kind==='file').length>=3)throw new Error('Max 3 files per message');if(f.size>10e6)throw new Error(f.name+' is too large (10 MB max)');
+    let t;if(f.type==='application/pdf'||/\.pdf$/i.test(f.name))t=(await(await api('/api/extract',{method:'POST',body:JSON.stringify({name:f.name,data:await b64(f)})})).json()).text;
+    else{t=await f.text();if(t.includes('\u0000'))throw new Error(f.name+' looks like a binary file')}
+    let n=f.name;if(t.length>20000){t=t.slice(0,20000)+'\n[…truncated]';n+=' (truncated)'}att.push({kind:'file',name:n,text:t})}
+  }catch(e){alert(e.message)}}chips()}
+$('#att').onclick=()=>$('#fi').click();$('#fi').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''};
+$('#in').addEventListener('paste',e=>{const fs=[...e.clipboardData.files].filter(f=>f.type.startsWith('image/'));if(fs.length){e.preventDefault();addFiles(fs)}});
+$('#main').addEventListener('dragover',e=>e.preventDefault());$('#main').addEventListener('drop',e=>{e.preventDefault();addFiles([...e.dataTransfer.files])});
+
+// ---- report
+$('#rbtn').onclick=()=>{$('#rtext').value='';closeDrawer();$('#rep').showModal()};
+$('#rsend').onclick=async()=>{const t=$('#rtext').value.trim();if(t)try{await api('/api/report',{method:'POST',body:JSON.stringify({text:t})});alert('Thanks, report sent.')}catch(e){alert(e.message)}};
+ctl=new AbortController();init();
+</script></body></html>
