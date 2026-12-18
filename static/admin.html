@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>rAIven admin</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--fg:#e6e8ee;--mut:#8b93a7;--acc:#7c9cff;--ok:#4cc38a;--warn:#f5a524;--bad:#ef5350}
+body{margin:0;padding:24px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif}
+h1,h2{margin:0 0 12px}a{color:var(--acc)}.mut{color:var(--mut)}
+table{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:28px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--mut);font-weight:500}
+button{background:var(--acc);color:#0b0d12;border:0;border-radius:6px;padding:4px 9px;cursor:pointer;font-weight:600;margin:1px}
+button.g{background:transparent;color:var(--fg);border:1px solid var(--line)}button.r{background:var(--bad);color:#fff}
+.pending{color:var(--warn)}.approved{color:var(--ok)}.denied{color:var(--bad)}
+</style></head><body>
+<h1>rAIven admin</h1><p><a href="/">← Back to chat</a> · <span class="mut" id="err"></span></p>
+<h2>Users</h2>
+<table><thead><tr><th>User</th><th>Status</th><th>Last active</th><th>Input tokens</th><th>Output tokens</th><th>Chats</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table>
+<h2>Reports</h2>
+<table><thead><tr><th>From</th><th>When</th><th>Report</th><th></th></tr></thead><tbody id="reps"></tbody></table>
+<script>
+const $=s=>document.querySelector(s),fmt=n=>n.toLocaleString();
+async function api(p,o={}){const r=await fetch(p,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...o});
+  if(!r.ok){let m=r.statusText;try{m=(await r.json()).detail||m}catch{}if(r.status===401)location.href='/';throw new Error(m)}return r.json()}
+const ago=t=>{if(!t)return 'never';const s=Date.now()/1000-t;return s<90?'just now':s<5400?Math.round(s/60)+' min ago':s<129600?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function act(id,body){try{await api('/api/admin/users/'+id,{method:'POST',body:JSON.stringify(body)});load()}catch(e){$('#err').textContent=e.message}}
+async function load(){
+  const us=await api('/api/admin/users');$('#users').innerHTML='';
+  for(const u of us){const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${esc(u.username)}${u.is_admin?' <span class=mut>(admin)</span>':''}</td><td class="${u.status}">${u.status}</td><td>${ago(u.last_active)}</td>
+    <td>${fmt(u.tok_in)} / ${fmt(u.lim_in)}</td><td>${fmt(u.tok_out)} / ${fmt(u.lim_out)}</td><td>${u.chats}</td><td></td>`;
+    const c=tr.lastChild,b=(t,cls,f)=>{const x=document.createElement('button');x.textContent=t;x.className=cls||'';x.onclick=f;c.appendChild(x)};
+    if(u.status!=='approved')b('Approve','',()=>act(u.id,{action:'approve'}));
+    if(u.status!=='denied'&&!u.is_admin)b('Deny','g',()=>act(u.id,{action:'deny'}));
+    b('Password','g',()=>{const p=prompt('New password for '+u.username+' (min 6 chars):');if(p)act(u.id,{action:'password',password:p})});
+    b('Limits','g',()=>{const i=prompt('Input token limit',u.lim_in);if(i===null)return;const o=prompt('Output token limit',u.lim_out);if(o===null)return;act(u.id,{action:'limits',lim_in:+i,lim_out:+o})});
+    b('Reset usage','g',()=>act(u.id,{action:'reset_usage'}));
+    if(!u.is_admin)b('Delete','r',()=>{if(confirm('Delete '+u.username+' and all their chats?'))act(u.id,{action:'delete'})});
+    $('#users').appendChild(tr)}
+  const rs=await api('/api/admin/reports');$('#reps').innerHTML='';
+  for(const r of rs){const tr=document.createElement('tr');tr.style.opacity=r.resolved?.5:1;
+    tr.innerHTML=`<td>${esc(r.username)}</td><td>${ago(r.created)}</td><td style="white-space:pre-wrap">${esc(r.text)}</td><td></td>`;
+    if(!r.resolved){const x=document.createElement('button');x.textContent='Resolve';x.onclick=async()=>{await api('/api/admin/reports/'+r.id+'/resolve',{method:'POST'});load()};tr.lastChild.appendChild(x)}
+    $('#reps').appendChild(tr)}
+  if(!rs.length)$('#reps').innerHTML='<tr><td colspan=4 class=mut>No reports.</td></tr>'}
+load();setInterval(load,15000);
+</script></body></html>
