@@ -1,28 +1,61 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en" data-theme="dark"><head>
+<script>try{var t=localStorage.getItem("theme")||"dark";if(t==="system")delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=t}catch(e){}</script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark light">
 <title>rAIven admin</title>
 <style>
-:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--fg:#e6e8ee;--mut:#8b93a7;--acc:#7c9cff;--ok:#4cc38a;--warn:#f5a524;--bad:#ef5350}
-body{margin:0;padding:24px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif}
-h1,h2{margin:0 0 12px}a{color:var(--acc)}.mut{color:var(--mut)}
-.w{overflow-x:auto;margin-bottom:28px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+:root{
+  --bg:#F7F5FB;--surface:#fff;--surface-2:#ECE8F5;--sidebar:#F0EDF7;--hover:rgba(40,30,70,.06);
+  --border:rgba(40,30,70,.15);--border-soft:rgba(40,30,70,.08);
+  --text:#1E1A2B;--text-2:#5A5470;--text-3:#837D98;
+  --accent:#8B6FE0;--accent-strong:#7655D6;--on-accent:#fff;--accent-soft:rgba(139,111,224,.14);
+  --danger:#B53333;--danger-soft:rgba(181,51,51,.1);--success:#2F7D4F;--success-soft:rgba(47,125,79,.12);--warn:#B7791F;--warn-soft:rgba(183,121,31,.13);
+  --shadow:0 4px 24px rgba(0,0,0,.06),0 0 0 .5px rgba(0,0,0,.06);
+  --font-ui:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-read:ui-serif,"Iowan Old Style","Palatino Linotype",Georgia,Cambria,serif;
+  --r-sm:8px;--r-md:12px;--r-lg:20px;--r-pill:999px;--ease:.18s ease;
+  /* aliases used by the page script */
+  --ok:var(--success);--bad:var(--danger);--mut:var(--text-3);
+}
+[data-theme=dark]{
+  --bg:#14111B;--surface:#1D1926;--surface-2:#282334;--sidebar:#0F0D15;--hover:rgba(228,218,255,.07);
+  --border:rgba(210,200,240,.16);--border-soft:rgba(210,200,240,.08);
+  --text:#EEEAF8;--text-2:#BDB6D2;--text-3:#8E87A6;
+  --accent:#B39CFA;--accent-strong:#8F70F2;--accent-soft:rgba(165,139,245,.2);--danger:#E5807A;--danger-soft:rgba(229,128,122,.14);--success:#6FC08F;--success-soft:rgba(111,192,143,.14);--warn:#E0B054;--warn-soft:rgba(224,176,84,.14);
+  --shadow:0 4px 24px rgba(0,0,0,.4),0 0 0 .5px rgba(255,255,255,.06);
+}
+@media(prefers-color-scheme:dark){:root:not([data-theme]){
+  --bg:#14111B;--surface:#1D1926;--surface-2:#282334;--sidebar:#0F0D15;--hover:rgba(228,218,255,.07);
+  --border:rgba(210,200,240,.16);--border-soft:rgba(210,200,240,.08);
+  --text:#EEEAF8;--text-2:#BDB6D2;--text-3:#8E87A6;
+  --accent:#B39CFA;--accent-strong:#8F70F2;--accent-soft:rgba(165,139,245,.2);--danger:#E5807A;--danger-soft:rgba(229,128,122,.14);--success:#6FC08F;--success-soft:rgba(111,192,143,.14);--warn:#E0B054;--warn-soft:rgba(224,176,84,.14);
+  --shadow:0 4px 24px rgba(0,0,0,.4),0 0 0 .5px rgba(255,255,255,.06);}}
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:var(--bg);color:var(--text);font:15px/1.5 var(--font-ui);-webkit-font-smoothing:antialiased;padding-top:max(24px,env(safe-area-inset-top))}
+h1,h2{margin:0 0 12px;font-family:var(--font-read);font-weight:500}h1{font-size:30px;font-weight:400}h2{font-size:20px;margin-top:8px}
+a{color:var(--accent-strong)}.mut{color:var(--text-3)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.w{overflow-x:auto;margin-bottom:28px;border:1px solid var(--border-soft);border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--shadow)}
 table{border-collapse:collapse;width:100%;min-width:640px}
-th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;white-space:nowrap}th{color:var(--mut);font-weight:500}
+th,td{padding:10px 12px;border-bottom:1px solid var(--border-soft);text-align:left;vertical-align:top;white-space:nowrap;font-size:14px}
+th{color:var(--text-3);font-weight:500;font-size:12px}
 td.wrap{white-space:pre-wrap;min-width:220px}tr:last-child td{border-bottom:0}
-button{background:var(--acc);color:#0b0d12;border:0;border-radius:6px;padding:4px 9px;cursor:pointer;font-weight:600;margin:1px}
-button.g{background:transparent;color:var(--fg);border:1px solid var(--line)}button.r{background:var(--bad);color:#fff}
-.pending{color:var(--warn)}.approved{color:var(--ok)}.denied{color:var(--bad)}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--line);margin-right:6px}.dot.on{background:var(--ok)}
-.dot.gen{background:var(--ok);animation:p 1s infinite}@keyframes p{50%{opacity:.25}}
-#model{margin:0 0 16px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+button{font:inherit;cursor:pointer;border:1px solid transparent;border-radius:var(--r-sm);height:30px;padding:0 10px;font-size:13px;font-weight:500;margin:1px;background:var(--accent-strong);color:var(--on-accent);transition:background var(--ease),transform .1s}
+button:hover{background:var(--accent)}button:active{transform:scale(.97)}
+button.g{background:var(--surface);color:var(--text);border-color:var(--border)}button.g:hover{background:var(--hover)}
+button.r{background:var(--danger-soft);color:var(--danger)}button.r:hover{filter:brightness(.95);background:var(--danger-soft)}
+.pending{color:var(--warn)}.approved{color:var(--success)}.denied{color:var(--danger)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--border);margin-right:6px}.dot.on{background:var(--success)}
+.dot.gen{background:var(--accent);animation:p 1s infinite}@keyframes p{50%{opacity:.25}}
+#model{margin:0 0 20px;padding:12px 16px;background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--r-lg);box-shadow:var(--shadow);font-size:14px}
 @media (max-width:640px){body{padding:14px}}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style></head><body>
 <h1>rAIven admin</h1><p><a href="/">← Back to chat</a> · <span class="mut" id="err"></span></p>
 <div id="model" class="mut">Connecting…</div>
 <h2>Live activity</h2>
-<div class="w"><table><thead><tr><th>User</th><th>IP</th><th>Doing</th><th>Effort</th><th>Elapsed</th><th>Decode tok/s</th><th>Tokens</th><th>Chat</th><th></th></tr></thead><tbody id="live"></tbody></table></div>
+<div class="w"><table><thead><tr><th>User</th><th>IP</th><th>Model</th><th>Doing</th><th>Effort</th><th>Elapsed</th><th>Decode tok/s</th><th>Input tok (live)</th><th>Output tok (live)</th><th>Chat</th><th></th></tr></thead><tbody id="live"></tbody></table></div>
 <h2>Users</h2>
-<div class="w"><table><thead><tr><th>User</th><th>Status</th><th>Last active</th><th>Last IP</th><th>Device</th><th>Input tokens</th><th>Output tokens</th><th>Chats</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
+<div class="w"><table><thead><tr><th>User</th><th>Status</th><th>Last active</th><th>Last IP</th><th>Device</th><th>Live now</th><th>Input tokens</th><th>Output tokens</th><th>Chats</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
 <h2>Reports</h2>
 <div class="w"><table><thead><tr><th>From</th><th>When</th><th>Report</th><th></th></tr></thead><tbody id="reps"></tbody></table></div>
 <script>
@@ -36,15 +69,22 @@ const dev=ua=>{if(!ua)return '–';const os=/iPhone|iPad/.test(ua)?'iOS':/Androi
 async function act(id,body){try{await api('/api/admin/users/'+id,{method:'POST',body:JSON.stringify(body)});load(true)}catch(e){$('#err').textContent=e.message}}
 
 // ---- live activity (1 s)
-let genUsers=new Set();
+let genUsers=new Set(),prevJobs=new Set(),base={},per={};
+const pct=j=>j.pp&&j.pp[1]&&j.phase==='reading prompt'?` ${Math.round(100*j.pp[0]/j.pp[1])}%`:'';
+function paintUsers(){   // update the per-user live cells in place (no table re-render)
+  document.querySelectorAll('td.now').forEach(td=>{const p=per[td.dataset.u];
+    td.innerHTML=p?`<b style="color:var(--ok)">${p.tps?p.tps.toFixed(1):'–'} tok/s</b> · ${esc(p.models.join(', '))}<br><span class=mut>${p.jobs} chat${p.jobs>1?'s':''} · in ${fmt(p.tin)} · out ${fmt(p.tout)}</span>`:'<span class=mut>idle</span>'});
+  document.querySelectorAll('td.ti').forEach(td=>{const b=base[td.dataset.u];if(b)td.textContent=fmt(b.in+((per[td.dataset.u]||{}).tin||0))+' / '+fmt(b.li)});
+  document.querySelectorAll('td.to').forEach(td=>{const b=base[td.dataset.u];if(b)td.textContent=fmt(b.out+((per[td.dataset.u]||{}).tout||0))+' / '+fmt(b.lo)})}
 async function liveTick(){try{const d=await api('/api/admin/live'),s=d.state;$('#err').textContent='';
-  const tot=d.jobs.reduce((a,j)=>a+(j.tps||0),0);
-  $('#model').innerHTML=`Model <b style="color:var(--${s.model==='online'?'ok':s.model==='loading'?'warn':'bad'})">${esc(s.model)}</b> · ${s.prefilling?'reading a prompt':'not prefilling'} · ${s.waiting} queued · ${s.generating} decoding`
+  const tot=d.jobs.reduce((a,j)=>a+((j.phase==='thinking'||j.phase==='writing')&&j.tps||0),0);
+  $('#model').innerHTML=`Model <b style="color:var(--${s.model==='online'?'ok':s.model==='loading'?'warn':'bad'})">${esc(s.model)}</b> (${esc(s.model_name)}) · ${s.prefilling?'reading a prompt':'not prefilling'} · ${s.waiting} queued · ${s.generating} decoding`
     +` · live total <b>${tot.toFixed(1)}</b> tok/s · last reply ${s.decode_tps??'–'} tok/s · last prompt read ${s.prefill_tps??'–'} tok/s`;
-  genUsers=new Set(d.jobs.map(j=>j.user));
-  $('#live').innerHTML=d.jobs.length?d.jobs.map(j=>`<tr><td>${esc(j.user)}</td><td>${esc(j.ip)}</td><td>${esc(j.phase)}</td><td>${esc(j.effort)}</td><td>${j.elapsed.toFixed(0)}s</td>
-    <td>${j.tps!=null?j.tps.toFixed(1):'–'}</td><td>${fmt(j.tokens)}</td><td class="mut">${esc(j.cid.slice(0,6))}</td><td><button class="r" data-stop="${esc(j.cid)}">Stop</button></td></tr>`).join('')
-    :'<tr><td colspan=9 class=mut>Nobody is generating right now.</td></tr>'}
+  genUsers=new Set(d.jobs.map(j=>j.user));per=d.users||{};paintUsers();
+  const cur=new Set(d.jobs.map(j=>j.cid));if([...prevJobs].some(c=>!cur.has(c)))load(true).catch(()=>{});prevJobs=cur;   // a reply just finished: refresh saved totals
+  $('#live').innerHTML=d.jobs.length?d.jobs.map(j=>`<tr><td>${esc(j.user)}</td><td>${esc(j.ip)}</td><td>${esc(j.model)}</td><td>${esc(j.phase)}${pct(j)}</td><td>${esc(j.effort)}</td><td>${j.elapsed.toFixed(0)}s</td>
+    <td>${j.tps!=null&&(j.phase==='thinking'||j.phase==='writing')?j.tps.toFixed(1):'–'}</td><td>${j.tin?(j.tin_exact?'':'~')+fmt(j.tin):'–'}</td><td>${fmt(j.tokens)}</td><td class="mut">${esc(j.cid.slice(0,6))}</td><td><button class="r" data-stop="${esc(j.cid)}">Stop</button></td></tr>`).join('')
+    :'<tr><td colspan=11 class=mut>Nobody is generating right now.</td></tr>'}
   catch(e){$('#err').textContent=e.message}}
 $('#live').onclick=async e=>{const c=e.target.dataset.stop;if(!c)return;try{await api('/api/admin/jobs/'+c+'/stop',{method:'POST'});liveTick()}catch(err){$('#err').textContent=err.message}};
 
@@ -57,7 +97,8 @@ async function load(force){
   for(const u of us){const tr=document.createElement('tr'),on=u.last_active&&Date.now()/1000-u.last_active<60;
     tr.innerHTML=`<td><span class="dot ${genUsers.has(u.username)?'gen':on?'on':''}"></span>${esc(u.username)}${u.is_admin?' <span class=mut>(admin)</span>':''}</td><td class="${u.status}">${u.status}</td><td>${ago(u.last_active)}</td>
     <td>${esc(u.last_ip||'–')}</td><td class="mut" title="${esc(u.last_ua)}">${esc(dev(u.last_ua))}</td>
-    <td>${fmt(u.tok_in)} / ${fmt(u.lim_in)}</td><td>${fmt(u.tok_out)} / ${fmt(u.lim_out)}</td><td>${u.chats}</td><td></td>`;
+    <td class="now" data-u="${esc(u.username)}"></td><td class="ti" data-u="${esc(u.username)}"></td><td class="to" data-u="${esc(u.username)}"></td><td>${u.chats}</td><td></td>`;
+    base[u.username]={in:u.tok_in,out:u.tok_out,li:u.lim_in,lo:u.lim_out};
     const c=tr.lastChild,b=(t,cls,f)=>{const x=document.createElement('button');x.textContent=t;x.className=cls||'';x.onclick=f;c.appendChild(x)};
     if(u.status!=='approved')b('Approve','',()=>act(u.id,{action:'approve'}));
     if(u.status!=='denied'&&!u.is_admin)b('Deny','g',()=>act(u.id,{action:'deny'}));
@@ -66,6 +107,7 @@ async function load(force){
     b('Reset usage','g',()=>act(u.id,{action:'reset_usage'}));
     if(!u.is_admin)b('Delete','r',()=>{if(confirm('Delete '+u.username+' and all their chats?'))act(u.id,{action:'delete'})});
     $('#users').appendChild(tr)}
+  paintUsers();
   $('#reps').innerHTML='';
   for(const r of rs){const tr=document.createElement('tr');tr.style.opacity=r.resolved?.5:1;
     tr.innerHTML=`<td>${esc(r.username)}</td><td>${ago(r.created)}</td><td class="wrap">${esc(r.text)}</td><td></td>`;
