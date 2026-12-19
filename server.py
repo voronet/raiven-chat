@@ -170,11 +170,13 @@ async def me(req: Request):
 
 # ---- model activity (everyone can see this before sending) -------------------
 PREFILL = asyncio.Lock()
-STATE = {"model": "offline", "prefilling": False, "waiting": 0, "generating": 0, "decode_tps": None, "prefill_tps": None}  # model: online | loading | offline
+STATE = {"model": "offline", "prefilling": False, "waiting": 0, "generating": 0, "decode_tps": None, "prefill_tps": None,
+         "model_name": os.getenv("MODEL_LABEL") or "raiven"}  # model: online | loading | offline
 
 
 async def health_loop():
     """Polls llama-server's /health so users can see when the AI box is down."""
+    last_name = 0.0
     async with httpx.AsyncClient(timeout=3) as c:
         while True:
             try:
@@ -182,6 +184,15 @@ async def health_loop():
                 STATE["model"] = "online" if code == 200 else "loading" if code == 503 else "offline"
             except Exception:
                 STATE["model"] = "offline"
+            if STATE["model"] == "online" and not os.getenv("MODEL_LABEL") and time.time() - last_name > 30:
+                try:   # which model llama-server actually has loaded (MODEL_LABEL overrides this)
+                    d = (await c.get(f"{LLAMA}/v1/models")).json()
+                    m = (d.get("data") or d.get("models") or [{}])[0]
+                    name = os.path.basename(str(m.get("id") or m.get("model") or m.get("name") or "raiven"))
+                    STATE["model_name"] = re.sub(r"\.gguf$", "", name, flags=re.I) or "raiven"
+                    last_name = time.time()
+                except Exception:
+                    last_name = time.time() - 20      # retry in ~10 s
             await asyncio.sleep(3)
 
 
@@ -232,6 +243,7 @@ async def get_chat(cid: str, req: Request):
 @app.delete("/api/chats/{cid}")
 async def del_chat(cid: str, req: Request):
     u = user_of(req)
+    RECENT.pop(cid, None)
     cancel_jobs(u["id"], cid, drop=True)       # deleting a chat stops its generation and nothing gets re-saved
     conn.execute("DELETE FROM chats WHERE id=? AND user_id=?", (cid, u["id"]))
     return {"ok": True}
@@ -239,12 +251,17 @@ async def del_chat(cid: str, req: Request):
 
 @app.get("/api/chats/{cid}/stream")
 async def chat_stream(cid: str, req: Request):
-    """Re-attach to a reply that is still being generated (replays from the start, then follows live)."""
+    """Attach to a reply that is being generated: replays events from ?from=N, then follows live. Safe to call repeatedly."""
     u = user_of(req)
-    j = JOBS.get(cid)
+    q = req.query_params
+    j = JOBS.get(cid) or (RECENT.get(cid) if q.get("recent") else None)   # recent=1: a reply that finished a moment ago
     if not j or j.uid != u["id"]:
         raise HTTPException(404, "Nothing is generating in this chat.")
-    return StreamingResponse(follow(j), media_type="application/x-ndjson", headers=STREAM_HEADERS)
+    try:
+        start = max(0, int(q.get("from", 0)))      # resume: skip the events the client already has
+    except ValueError:
+        start = 0
+    return StreamingResponse(follow(j, start), media_type=STREAM_TYPE, headers=STREAM_HEADERS)
 
 
 @app.post("/api/chats/{cid}/stop")
@@ -327,7 +344,9 @@ async def route(client, msgs):
 # not stop it. Clients (re)attach to a job's event log at any time; stopping/deleting cancels the task.
 JOBS = {}   # chat id -> Job, only while generating
 MAX_JOBS = int(os.getenv("MAX_JOBS_PER_USER", "3"))
-STREAM_HEADERS = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"}
+STREAM_HEADERS = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "Content-Encoding": "identity"}
+STREAM_TYPE = "text/event-stream"   # one JSON object per line; this type keeps proxies (nginx, Cloudflare) from buffering or compressing it
+RECENT = {}   # finished jobs, kept ~2 min so a client that attaches right after a fast finish still gets the events
 CID_RE = re.compile(r"[A-Za-z0-9_-]{8,40}")
 
 
@@ -336,6 +355,7 @@ class Job:
         s.cid, s.uid, s.username, s.ip, s.effort = cid, u["id"], u["username"], ip, effort
         s.lines, s.waiters, s.done, s.drop, s.task = [], [], False, False, None
         s.started, s.phase, s.tps, s.n = time.time(), "starting", None, 0
+        s.tin, s.tin_exact, s.pp_done, s.pp_total, s.model = 0, False, 0, 0, STATE["model_name"]   # live telemetry
 
     def wake(s):
         w, s.waiters = s.waiters, []
@@ -364,6 +384,8 @@ def finish(job):
     job.done, job.phase = True, "done"
     if JOBS.get(job.cid) is job:
         del JOBS[job.cid]
+        RECENT[job.cid] = job
+        asyncio.get_running_loop().call_later(120, lambda: RECENT.pop(job.cid, None) if RECENT.get(job.cid) is job else None)
     job.wake()
 
 
@@ -375,19 +397,29 @@ def cancel_jobs(uid=None, cid=None, drop=False):
                 j.task.cancel()
 
 
+def hello(job):
+    """First line of every attach: where the job stands right now, so a reloaded page can show it immediately."""
+    return {"type": "hello", "phase": job.phase, "elapsed": round(time.time() - job.started, 1), "n": job.n, "tps": job.tps,
+            "tin": job.tin, "pp": [job.pp_done, job.pp_total], "model": job.model, "effort": job.effort}
+
+
 async def follow(job, start=0):
-    """Yield a job's events from `start`, then live ones, until it finishes. Blank lines are keep-alives."""
+    """Yield a hello line, then the job's events from index `start`, then live ones, until it finishes.
+    Blank lines are keep-alives (every 5 s) so the client can tell a quiet model from a dead connection."""
+    yield json.dumps(hello(job)) + "\n"
     i = start
     while True:
-        while i < len(job.lines):
-            yield job.lines[i]
-            i += 1
+        if i < len(job.lines):
+            j = min(len(job.lines), i + 400)
+            yield "".join(job.lines[i:j])
+            i = j
+            continue
         if job.done:
             return
         fut = asyncio.get_running_loop().create_future()
         job.waiters.append(fut)
         try:
-            await asyncio.wait_for(fut, 10)
+            await asyncio.wait_for(fut, 5)
         except asyncio.TimeoutError:
             yield "\n"
         finally:
@@ -413,10 +445,11 @@ async def run(job, u, f, msgs, effort):
     cid = job.cid
     out = think = ""
     tin = tout = n = 0
-    skill_info = stats = timings = t_first = t_pf = err = None
+    skill_info = stats = timings = t_first = t_pf = err = fin_reason = None
     held = gen = stopped = False
-    last_emit = 0.0
+    last_emit = last_pp = 0.0
     est_in = sum(mlen(m) for m in msgs) // 3
+    job.tin, job.tin_exact = est_in, False
     attach = bool(msgs[-1].get("files") or msgs[-1].get("images"))
     try:
         yield ev(type="chat", id=cid)
@@ -443,7 +476,7 @@ async def run(job, u, f, msgs, effort):
                 await take(); held = True
                 yield ev(type="prefill")
             remaining = max(1, u["lim_out"] - u["tok_out"])
-            payload = {"model": "raiven", "stream": True, "stream_options": {"include_usage": True},
+            payload = {"model": "raiven", "stream": True, "stream_options": {"include_usage": True}, "return_progress": True,
                        "messages": build_messages(msgs, ctx), "max_tokens": min(MAX_REPLY, remaining)}
             if effort == "off":   # Qwen4: non-thinking sampling per Unsloth's recommendations
                 payload.update(chat_template_kwargs={"enable_thinking": False}, temperature=0.7, top_p=0.8, presence_penalty=1.5)
@@ -464,11 +497,23 @@ async def run(job, u, f, msgs, effort):
                     j = json.loads(d)
                     if j.get("usage"):
                         tin, tout = j["usage"].get("prompt_tokens", 0), j["usage"].get("completion_tokens", 0)
+                        if tin:
+                            job.tin, job.tin_exact = tin, True
                     if j.get("timings"):
                         timings = j["timings"]
+                    pp = j.get("prompt_progress")         # llama.cpp reports prompt-processing progress while it reads
+                    if pp and pp.get("total"):
+                        job.pp_done, job.pp_total = pp.get("processed", 0), pp["total"]
+                        if not job.tin_exact:
+                            job.tin = pp["total"]
+                        if time.time() - last_pp >= 0.5:
+                            last_pp = time.time()
+                            yield ev(type="progress", done=job.pp_done, total=job.pp_total)
                     ch = j.get("choices")
                     if not ch:
                         continue
+                    if ch[0].get("finish_reason"):
+                        fin_reason = ch[0]["finish_reason"]
                     dl = ch[0].get("delta", {})
                     rc, c = dl.get("reasoning_content"), dl.get("content")
                     if not (rc or c):
@@ -479,6 +524,7 @@ async def run(job, u, f, msgs, effort):
                         if held:
                             give(); held = False  # prefill done: next queued user may start; decoding runs in parallel
                     n += 1
+                    job.n = n
                     if rc:
                         think += rc; yield ev(type="think", t=rc)
                     if c:
@@ -491,7 +537,8 @@ async def run(job, u, f, msgs, effort):
             dtps = tm.get("predicted_per_second") or ((ctoks - 1) / (t_end - t_first) if t_first and ctoks > 1 and t_end > t_first else 0)
             ptps = tm.get("prompt_per_second") or (ptoks / (t_first - t_pf) if t_first and t_first > t_pf else 0)
             stats = {"decode_tps": round(dtps, 1), "prefill_tps": round(ptps, 1), "prompt_tokens": ptoks, "completion_tokens": ctoks,
-                     "ttft": round((t_first or t_end) - t_pf, 1), "elapsed": round(t_end - t_pf, 1), "effort": effort}
+                     "ttft": round((t_first or t_end) - t_pf, 1), "elapsed": round(t_end - t_pf, 1), "effort": effort,
+                     "truncated": fin_reason == "length"}   # hit the reply token cap (often: all of it spent thinking)
             if ctoks >= 20 and dtps:
                 STATE["decode_tps"] = round(dtps, 1)     # speed of the most recent completed reply
             if ptoks >= 200 and ptps:
@@ -589,7 +636,7 @@ async def chat(req: Request):
     JOBS[cid] = job
     job.task = asyncio.create_task(drive(job, u, f, msgs, effort))
     job.task.add_done_callback(lambda _t: finish(job))
-    return StreamingResponse(follow(job), media_type="application/x-ndjson", headers=STREAM_HEADERS)
+    return {"ok": True, "chat_id": cid}
 
 
 @app.post("/api/report")
@@ -680,9 +727,21 @@ async def a_resolve(rid: int, req: Request):
 async def a_live(req: Request):
     user_of(req, admin=True)
     now = time.time()
-    jobs = [{"cid": j.cid, "user": j.username, "ip": j.ip, "phase": j.phase, "effort": j.effort,
-             "elapsed": round(now - j.started, 1), "tps": j.tps, "tokens": j.n} for j in JOBS.values()]
-    return {"state": STATE, "jobs": jobs}
+    jobs = [{"cid": j.cid, "user": j.username, "ip": j.ip, "phase": j.phase, "effort": j.effort, "model": j.model,
+             "elapsed": round(now - j.started, 1), "tps": j.tps, "tokens": j.n,
+             "tin": j.tin, "tin_exact": j.tin_exact, "pp": [j.pp_done, j.pp_total]} for j in JOBS.values()]
+    users = {}      # per-user rollup of everything they have generating right now
+    for j in JOBS.values():
+        d = users.setdefault(j.username, {"jobs": 0, "tps": 0.0, "tin": 0, "tout": 0, "models": [], "phases": []})
+        d["jobs"] += 1
+        d["tin"] += j.tin
+        d["tout"] += j.n
+        if j.phase in ("thinking", "writing") and j.tps:
+            d["tps"] = round(d["tps"] + j.tps, 1)
+        if j.model not in d["models"]:
+            d["models"].append(j.model)
+        d["phases"].append(j.phase)
+    return {"state": STATE, "jobs": jobs, "users": users}
 
 
 @app.post("/api/admin/jobs/{cid}/stop")
