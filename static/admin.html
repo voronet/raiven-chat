@@ -54,6 +54,10 @@ button.r{background:var(--danger-soft);color:var(--danger)}button.r:hover{filter
 <div id="model" class="mut">Connecting…</div>
 <h2>Live activity</h2>
 <div class="w"><table><thead><tr><th>User</th><th>IP</th><th>Model</th><th>Doing</th><th>Effort</th><th>Elapsed</th><th>Decode tok/s</th><th>Input tok (live)</th><th>Output tok (live)</th><th>Chat</th><th></th></tr></thead><tbody id="live"></tbody></table></div>
+<h2>Speed calibration</h2>
+<p class="mut">Times prompt reading while 0 to 4 replies run. Takes several minutes; user prompts queue until it ends.</p>
+<p><label>Probe tokens <input id="ctok" type="number" value="16000" min="2000" step="1000" style="width:100px"></label> <button id="crun">Run test</button> <button id="cstop" class="g">Cancel</button> <span class="mut" id="cmsg"></span></p>
+<div class="w"><table><thead><tr><th>Replies alongside</th><th>Reading tok/s at start</th><th>Reading tok/s at end</th><th>Reply tok/s each</th><th>Updates seen</th></tr></thead><tbody id="cal"></tbody></table></div>
 <h2>Users</h2>
 <div class="w"><table><thead><tr><th>User</th><th>Status</th><th>Last active</th><th>Last IP</th><th>Device</th><th>Live now</th><th>Input tokens</th><th>Output tokens</th><th>Chats</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
 <h2>Reports</h2>
@@ -76,11 +80,15 @@ function paintUsers(){   // update the per-user live cells in place (no table re
     td.innerHTML=p?`<b style="color:var(--ok)">${p.tps?p.tps.toFixed(1):'–'} tok/s</b> · ${esc(p.models.join(', '))}<br><span class=mut>${p.jobs} chat${p.jobs>1?'s':''} · in ${fmt(p.tin)} · out ${fmt(p.tout)}</span>`:'<span class=mut>idle</span>'});
   document.querySelectorAll('td.ti').forEach(td=>{const b=base[td.dataset.u];if(b)td.textContent=fmt(b.in+((per[td.dataset.u]||{}).tin||0))+' / '+fmt(b.li)});
   document.querySelectorAll('td.to').forEach(td=>{const b=base[td.dataset.u];if(b)td.textContent=fmt(b.out+((per[td.dataset.u]||{}).tout||0))+' / '+fmt(b.lo)})}
+const cal=body=>api('/api/admin/calibrate',{method:'POST',body:JSON.stringify(body)}).catch(e=>$('#cmsg').textContent=e.message);
+$('#crun').onclick=()=>cal({tokens:+$('#ctok').value});$('#cstop').onclick=()=>cal({cancel:true});
+function paintCal(c){$('#crun').disabled=c.running;if(c.msg)$('#cmsg').textContent=c.msg;
+  const r=Object.entries(c.levels);$('#cal').innerHTML=r.length?r.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${fmt(Math.round(1/v.a))}</td><td>${fmt(Math.round(1/(v.a+v.b*v.tokens)))} <span class=mut>at ${fmt(v.tokens)}</span></td><td>${v.decode??'–'}</td><td>${v.points}</td></tr>`).join(''):'<tr><td colspan=5 class=mut>Not calibrated yet. Estimates use the last observed speed.</td></tr>'}
 async function liveTick(){try{const d=await api('/api/admin/live'),s=d.state;$('#err').textContent='';
   const tot=d.jobs.reduce((a,j)=>a+((j.phase==='thinking'||j.phase==='writing')&&j.tps||0),0);
   $('#model').innerHTML=`Model <b style="color:var(--${s.model==='online'?'ok':s.model==='loading'?'warn':'bad'})">${esc(s.model)}</b> (${esc(s.model_name)}) · ${s.prefilling?'reading a prompt':'not prefilling'} · ${s.waiting} queued · ${s.generating} decoding`
     +` · live total <b>${tot.toFixed(1)}</b> tok/s · last reply ${s.decode_tps??'–'} tok/s · last prompt read ${s.prefill_tps??'–'} tok/s`;
-  genUsers=new Set(d.jobs.map(j=>j.user));per=d.users||{};paintUsers();
+  paintCal(d.cal);genUsers=new Set(d.jobs.map(j=>j.user));per=d.users||{};paintUsers();
   const cur=new Set(d.jobs.map(j=>j.cid));if([...prevJobs].some(c=>!cur.has(c)))load(true).catch(()=>{});prevJobs=cur;   // a reply just finished: refresh saved totals
   $('#live').innerHTML=d.jobs.length?d.jobs.map(j=>`<tr><td>${esc(j.user)}</td><td>${esc(j.ip)}</td><td>${esc(j.model)}</td><td>${esc(j.phase)}${pct(j)}</td><td>${esc(j.effort)}</td><td>${j.elapsed.toFixed(0)}s</td>
     <td>${j.tps!=null&&(j.phase==='thinking'||j.phase==='writing')?j.tps.toFixed(1):'–'}</td><td>${j.tin?(j.tin_exact?'':'~')+fmt(j.tin):'–'}</td><td>${fmt(j.tokens)}</td><td class="mut">${esc(j.cid.slice(0,6))}</td><td><button class="r" data-stop="${esc(j.cid)}">Stop</button></td></tr>`).join('')

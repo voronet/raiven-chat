@@ -3,7 +3,7 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-import skills
+import eta, skills
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LLAMA = os.getenv("LLAMA_URL", "http://192.168.1.124:8081")
@@ -201,25 +201,94 @@ async def _start():
     asyncio.create_task(health_loop())
 
 
-async def take():
+LINE = []          # jobs holding or waiting for the prompt-reading slot, in order (first = holder)
+CACHED = {}        # chat id -> prompt tokens llama-server probably still has cached
+ROUTE_S = [1.5]    # running average of the tool-router call
+
+
+async def take(job):
     STATE["waiting"] += 1
+    job.queued_at = time.time()
+    LINE.append(job)
     try:
         await PREFILL.acquire()
+    except BaseException:
+        LINE.remove(job)
+        raise
     finally:
         STATE["waiting"] -= 1
+    job.stage, job.stage_at, job.track = "routing", time.time(), None
     STATE["prefilling"] = True
 
 
-def give():
+def give(job):
+    if job in LINE:
+        LINE.remove(job)
+    job.stage = None
     if PREFILL.locked():
         PREFILL.release()
     STATE["prefilling"] = False
 
 
+def cost(j, k):
+    """Estimated seconds a job will occupy the reading slot."""
+    return (ROUTE_S[0] if j.route else 0) + eta.predict(k, j.cache, j.total, STATE["prefill_tps"])
+
+
+def progress_of(j):
+    """What the progress bar should show for this job right now (None once it is replying)."""
+    now, k = time.time(), STATE["generating"]
+    if j.stage == "prefill" and j.track:
+        left, need, since, ahead, stage = j.track.remaining(), j.track.need, j.track.start, 0, "reading"
+    elif j.stage == "routing":
+        left, need, since, ahead, stage = max(0, cost(j, k) - (now - j.stage_at)), j.total - j.cache, j.stage_at, 0, "reading"
+    elif j in LINE:
+        ahead, since, need, stage, left = LINE.index(j), j.queued_at, j.total - j.cache, "queued", 0
+        for n, o in enumerate(LINE[:ahead]):
+            if o.stage == "prefill" and o.track:
+                left += o.track.remaining()
+            elif o.stage == "routing":
+                left += max(0, cost(o, k + n) - (now - o.stage_at))
+            else:
+                left += cost(o, k + n)
+        if eta.RUN["running"]:
+            left = None
+    else:
+        return None
+    el = now - since
+    pct = None if left is None else min(97, 100 * el / max(el + left, 0.1))
+    return {"stage": stage, "ahead": ahead, "eta": left, "pct": pct, "tokens": need}
+
+
 @app.get("/api/status")
 async def status(req: Request):
     u = user_of(req)
-    return {**STATE, "mine": [c for c, j in JOBS.items() if j.uid == u["id"]]}
+    mine = {c: j for c, j in JOBS.items() if j.uid == u["id"]}
+    others = [j for j in JOBS.values() if j.uid != u["id"]]
+    speed = None
+    if others:
+        live = [j.tps for j in others if j.tps and j.phase in ("thinking", "writing")]
+        speed = eta.decode_tps(len(others) + 1) or (round(sum(live) / len(live), 1) if live else STATE["decode_tps"])
+    return {**STATE, "mine": list(mine), "progress": {c: progress_of(j) for c, j in mine.items()},
+            "others": len({j.uid for j in others}), "expect_tps": speed}
+
+
+@app.post("/api/admin/calibrate")
+async def a_calibrate(req: Request):
+    user_of(req, admin=True)
+    b = await req.json()
+    if b.get("cancel"):
+        if eta.RUN["task"]:
+            eta.RUN["task"].cancel()
+        return {"ok": True}
+    if eta.RUN["running"] or JOBS:
+        raise HTTPException(409, "Wait until no replies are generating and no test is running.")
+    if STATE["model"] != "online":
+        raise HTTPException(503, "The AI box isn't online.")
+    tokens = min(100000, max(2000, int(b.get("tokens") or 16000)))
+    eta.RUN.update(running=True, msg="Starting")
+    eta.RUN["task"] = asyncio.create_task(eta.calibrate(LLAMA, tokens, STATE["model_name"], PREFILL))
+    return {"ok": True}
 
 
 # ---- chats -------------------------------------------------------------------
@@ -354,6 +423,7 @@ class Job:
     def __init__(s, cid, u, ip, effort):
         s.cid, s.uid, s.username, s.ip, s.effort = cid, u["id"], u["username"], ip, effort
         s.lines, s.waiters, s.done, s.drop, s.task = [], [], False, False, None
+        s.route, s.stage, s.stage_at, s.queued_at, s.track, s.total, s.cache = False, None, 0, 0, None, 0, 0
         s.started, s.phase, s.tps, s.n = time.time(), "starting", None, 0
         s.tin, s.tin_exact, s.pp_done, s.pp_total, s.model = 0, False, 0, 0, STATE["model_name"]   # live telemetry
 
@@ -454,14 +524,23 @@ async def run(job, u, f, msgs, effort):
     try:
         yield ev(type="chat", id=cid)
         async with httpx.AsyncClient(timeout=httpx.Timeout(30, read=None)) as client:
+            job.total = sum(len(str(m["content"])) if isinstance(m["content"], str) else mlen(msgs[-1])
+                            for m in build_messages(msgs, "")) * 2 // 7
+            job.cache = min(CACHED.get(cid, 0), job.total)
+            job.route = ROUTER_ON and job.web and not attach
             if PREFILL.locked():
-                yield ev(type="queued", ahead=STATE["waiting"] + 1)
-            await take(); held = True
+                yield ev(type="queued", ahead=len(LINE))
+            await take(job); held = True
             yield ev(type="prefill")
-            decision = None if attach else await route(client, msgs)   # no web lookups when files/images are attached
+            decision = None
+            if job.route:      # no web lookups when search is off or files/images are attached
+                t0 = time.time()
+                decision = await route(client, msgs)
+                ROUTE_S[0] = 0.7 * ROUTE_S[0] + 0.3 * (time.time() - t0)
+                job.route = False
             ctx = ""
             if decision:
-                give(); held = False
+                give(job); held = False
                 name, args = decision
                 yield ev(type="skill", name=name, args=args)
                 try:
@@ -472,8 +551,9 @@ async def run(job, u, f, msgs, effort):
                 except Exception as e:
                     yield ev(type="skill_error", error=str(e)[:200])
                 if PREFILL.locked():
-                    yield ev(type="queued", ahead=STATE["waiting"] + 1)
-                await take(); held = True
+                    yield ev(type="queued", ahead=len(LINE))
+                job.total += len(ctx) * 2 // 7
+                await take(job); held = True
                 yield ev(type="prefill")
             remaining = max(1, u["lim_out"] - u["tok_out"])
             payload = {"model": "raiven", "stream": True, "stream_options": {"include_usage": True}, "return_progress": True,
@@ -483,6 +563,9 @@ async def run(job, u, f, msgs, effort):
             else:
                 payload.update(reasoning_effort=effort, temperature=1.0, top_p=0.95)
             t_pf = time.time()
+            job.stage = "prefill"
+            job.track = eta.Track(job.total, job.cache, STATE["generating"], STATE["prefill_tps"])
+            job.track.start = job.stage_at      # keep the bar continuous across the router call
             async with client.stream("POST", f"{LLAMA}/v1/chat/completions", json=payload) as r:
                 if r.status_code != 200:
                     err = f"Model error {r.status_code}: {(await r.aread())[:200].decode(errors='ignore')}"
@@ -504,6 +587,7 @@ async def run(job, u, f, msgs, effort):
                     pp = j.get("prompt_progress")         # llama.cpp reports prompt-processing progress while it reads
                     if pp and pp.get("total"):
                         job.pp_done, job.pp_total = pp.get("processed", 0), pp["total"]
+                        job.track.update(job.pp_done, job.pp_total, pp.get("cache", 0), STATE["generating"])
                         if not job.tin_exact:
                             job.tin = pp["total"]
                         if time.time() - last_pp >= 0.5:
@@ -522,7 +606,7 @@ async def run(job, u, f, msgs, effort):
                     if not gen:
                         gen = True; t_first = now; STATE["generating"] += 1
                         if held:
-                            give(); held = False  # prefill done: next queued user may start; decoding runs in parallel
+                            give(job); held = False  # prefill done: next queued user may start; decoding runs in parallel
                     n += 1
                     job.n = n
                     if rc:
@@ -543,6 +627,7 @@ async def run(job, u, f, msgs, effort):
                 STATE["decode_tps"] = round(dtps, 1)     # speed of the most recent completed reply
             if ptoks >= 200 and ptps:
                 STATE["prefill_tps"] = round(ptps, 1)
+            CACHED[cid] = ptoks
             yield ev(type="done", tok_in=u["tok_in"] + ptoks, tok_out=u["tok_out"] + ctoks, stats=stats)
     except asyncio.CancelledError:
         stopped = True
@@ -553,7 +638,7 @@ async def run(job, u, f, msgs, effort):
         yield ev(type="error", error=err)
     finally:
         if held:
-            give()
+            give(job)
         if gen:
             STATE["generating"] -= 1
             conn.execute("UPDATE users SET tok_in=tok_in+?, tok_out=tok_out+? WHERE id=?",
@@ -633,6 +718,7 @@ async def chat(req: Request):
     msgs.append(m)
     save_chat(u, f, cid, msgs)      # the question is saved immediately, so it survives a closed tab
     job = Job(cid, u, ip_of(req), effort)
+    job.web = b.get("web") is not False
     JOBS[cid] = job
     job.task = asyncio.create_task(drive(job, u, f, msgs, effort))
     job.task.add_done_callback(lambda _t: finish(job))
@@ -741,7 +827,8 @@ async def a_live(req: Request):
         if j.model not in d["models"]:
             d["models"].append(j.model)
         d["phases"].append(j.phase)
-    return {"state": STATE, "jobs": jobs, "users": users}
+    return {"state": STATE, "jobs": jobs, "users": users,
+            "cal": {"running": eta.RUN["running"], "msg": eta.RUN["msg"], **eta.CAL}}
 
 
 @app.post("/api/admin/jobs/{cid}/stop")

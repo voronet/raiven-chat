@@ -115,6 +115,9 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
 .thinking summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center}
 .thinking pre{white-space:pre-wrap;margin:6px 0;font:inherit;max-height:40vh;overflow:auto}
 .no-think .thinking{display:none}
+.pg{font:13px/1.5 var(--font-ui);color:var(--text-3);max-width:360px;margin:6px 0;display:grid;gap:6px}
+.pg .bar>i{transition:width 1s linear}
+.pill.tog[aria-pressed=true]{color:var(--accent-strong);background:var(--accent-soft)}
 /* ---------- composer ---------- */
 .composer-wrap{padding:8px 16px calc(14px + env(safe-area-inset-bottom))}
 .composer{max-width:var(--col);margin:0 auto;background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--r-lg);box-shadow:var(--shadow);padding:10px 10px 8px 14px;transition:box-shadow var(--ease),border-color var(--ease)}
@@ -237,7 +240,7 @@ dialog.modal{border:0;color:var(--text);margin:auto;width:min(440px,92vw)}dialog
       <button class="icon-btn" id="new2" aria-label="New chat"><svg class="i"><use href="#plus"/></svg></button>
       <button class="icon-btn" data-act="theme" aria-label="Toggle theme"><svg class="i"><use href="#moon"/></svg></button>
     </header>
-    <div id="banner" class="banner">Checking model status…</div>
+    <div id="banner" class="banner" hidden></div>
 
     <section class="view on" id="view-chat">
       <div class="scroll" id="scroll"><div class="col">
@@ -259,6 +262,7 @@ dialog.modal{border:0;color:var(--text);margin:auto;width:min(440px,92vw)}dialog
             <button class="icon-btn" id="att" title="Attach images or files" aria-label="Attach"><svg class="i"><use href="#clip"/></svg></button>
             <input type="file" id="fi" multiple hidden accept="image/*,.pdf,.txt,.md,.csv,.json,.log,.py,.js,.ts,.html,.css,.c,.cpp,.h,.java,.go,.rs,.sh,.yaml,.yml,.toml,.xml,.sql">
             <select id="effort" class="pill" title="Reasoning effort" aria-label="Reasoning effort"><option value="off">Think: off</option><option value="low">Think: low</option><option value="high" selected>Think: high</option><option value="xhigh">Think: extra high</option></select>
+            <button class="pill tog" id="web" type="button" aria-pressed="true">Web search</button>
             <span class="sp"></span>
             <button class="send" id="send" disabled aria-label="Send"></button>
           </div>
@@ -299,7 +303,7 @@ const LOGO='';
 const SPARK='<svg viewBox="0 0 24 24"><path d="M12 2.5l2.2 6.3 6.3 2.2-6.3 2.2L12 19.5l-2.2-6.3-6.3-2.2 6.3-2.2z"/></svg>';
 $$('.mark').forEach(m=>{const s=m.dataset.s||24;m.style.width=m.style.height=s+'px';m.innerHTML=LOGO?`<img class="logo" alt="" src="${LOGO}">`:SPARK});
 
-let me=null,chatId=null,signup=false,pollT=null,mine=new Set(),modelOnline=false,ctl=null,viewTok=0,live=false,liveCid=null,lastByte=0,opening=false,att=[],curView='chat',title='New chat',askDone=null,curS=null;
+let prog={},me=null,chatId=null,signup=false,pollT=null,mine=new Set(),modelOnline=false,ctl=null,viewTok=0,live=false,liveCid=null,lastByte=0,opening=false,att=[],curView='chat',title='New chat',askDone=null,curS=null;
 async function api(p,o={}){const r=await fetch(p,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...o});
   if(!r.ok){let m=r.statusText;try{m=(await r.json()).detail||m}catch{}const e=new Error(m);e.status=r.status;throw e}return r}
 const md=t=>{const d=document.createElement('div');d.innerHTML=DOMPurify.sanitize(marked.parse(t||''));
@@ -376,17 +380,15 @@ function enter(){show('app');$('#who').textContent=me.username;$('#av').textCont
   const h=new Date().getHours();$('#greet').textContent=`Good ${h<12?'morning':h<18?'afternoon':'evening'}, ${me.username}`;
   let last=null;try{last=localStorage.getItem('lastChat')}catch{}
   poll().then(()=>{if(last)openChat(last,true);else newChat()});loadChats();
-  clearInterval(pollT);pollT=setInterval(poll,2000)}
+  clearInterval(pollT);pollT=setInterval(poll,1000)}
 
 // ---- model status (visible before sending)
 async function poll(){try{const s=await(await api('/api/status')).json();const b=$('#banner');
   const prev=mine;mine=new Set(s.mine||[]);modelOnline=s.model==='online';
-  const tl=(s.decode_tps?` · last reply ${s.decode_tps} tok/s`:'')+(s.prefill_tps?` · prompt reading ${s.prefill_tps} tok/s`:'');
-  if(s.model==='offline'){b.style.color='var(--danger)';b.textContent='🔴 The AI box is offline — messages can\'t be sent right now'}
-  else if(s.model==='loading'){b.style.color='var(--warn)';b.textContent='🟡 The AI box is starting up (loading the model) — try again in a minute'}
-  else if(s.prefilling){b.style.color='var(--warn)';b.textContent=`⏳ Model is reading a prompt${s.waiting?` · ${s.waiting} waiting`:''} — yours will queue${s.generating?` · ${s.generating} replying`:''}${tl}`}
-  else if(s.generating){b.style.color='var(--success)';b.textContent=`✍️ ${s.generating} reply${s.generating>1?'ies':''} generating — ready for your prompt (replies may be a bit slower)${tl}`}
-  else{b.style.color='var(--success)';b.textContent='✅ Model is idle — go ahead'+tl}
+  prog=s.progress||{};const n=s.others;b.hidden=s.model==='online'&&!n;
+  if(s.model==='offline'){b.style.color='var(--danger)';b.textContent='The AI box is offline. Messages can\'t be sent right now.'}
+  else if(s.model==='loading'){b.style.color='var(--warn)';b.textContent='The AI box is loading the model. Try again in a minute.'}
+  else if(n){b.style.color='';b.textContent=(n===1?'One other user online.':n+' other users online.')+(s.expect_tps?` Expect about ${Math.round(s.expect_tps)} tok/s.`:'')}
   if([...prev].join()!==[...mine].join()){loadChats();
     if(chatId&&prev.has(chatId)&&!mine.has(chatId)&&!live)openChat(chatId,true)}   // finished while we weren't watching
   updateBtn()}catch(e){if(e.status===401)show('auth')}}
@@ -428,9 +430,9 @@ function addUser(t,files=[],images=[]){$('#welcome').style.display='none';const 
   files.forEach(x=>{const c=document.createElement('div');c.className='note mut';c.textContent='📄 '+x.name;d.appendChild(c)});
   d.appendChild(document.createTextNode(t));$('#msgs').appendChild(d);scroll(true)}
 function addAsst(){const d=document.createElement('div');d.className='msg-ai';
-  d.innerHTML='<div class="live" hidden><span class="typing"><i></i><i></i><i></i></span><span></span></div><div class="note"></div><details class="thinking" hidden><summary><svg class="i" style="width:16px;height:16px"><use href="#info"/></svg>Thought process</summary><pre></pre></details><div class="bd"></div><div class="srcs note"></div><div class="msg-error" hidden></div><div class="tl"></div><div class="msg-actions" hidden><button class="icon-btn" data-copymsg aria-label="Copy reply"><svg class="i"><use href="#copy"/></svg></button></div>';
+  d.innerHTML='<div class="live" hidden><span class="typing"><i></i><i></i><i></i></span><span></span></div><div class="pg" hidden><span></span><div class="bar thin"><i></i></div></div><div class="note"></div><details class="thinking" hidden><summary><svg class="i" style="width:16px;height:16px"><use href="#info"/></svg>Thought process</summary><pre></pre></details><div class="bd"></div><div class="srcs note"></div><div class="msg-error" hidden></div><div class="tl"></div><div class="msg-actions" hidden><button class="icon-btn" data-copymsg aria-label="Copy reply"><svg class="i"><use href="#copy"/></svg></button></div>';
   $('#msgs').appendChild(d);const q=x=>d.querySelector(x);
-  return{live:q('.live'),liveT:q('.live span:last-child'),note:q('.note'),think:q('.thinking'),body:q('.bd'),srcs:q('.srcs'),err:q('.msg-error'),tel:q('.tl'),acts:q('.msg-actions')}}
+  return{pg:q('.pg'),live:q('.live'),liveT:q('.live span:last-child'),note:q('.note'),think:q('.thinking'),body:q('.bd'),srcs:q('.srcs'),err:q('.msg-error'),tel:q('.tl'),acts:q('.msg-actions')}}
 const fail=(a,t)=>{a.err.hidden=false;a.err.textContent=t};
 // ---- telemetry (TTFT · Send tok/s · Inference tok/s · Time · in/out)
 function telHTML(m,liveNow,extra=''){const v=(x,fn)=>x==null||isNaN(x)?(liveNow?'…':'–'):fn(x);
@@ -460,13 +462,21 @@ function liveText(S){const el=elapsed(S),p=S.phase,dec=p==='thinking'||p==='writ
   const quiet=Date.now()-S.last;
   if(S.recon)bits.push('⚠️ reconnecting…');else if(quiet>12000)bits.push('⚠️ no data for '+Math.round(quiet/1000)+'s');
   return bits.join(' · ')}
-function endLive(a,S){clearInterval(S.tick);a.live.hidden=true}
+function endLive(a,S){clearInterval(S.tick);a.live.hidden=true;a.pg.hidden=true}
+function paintProg(a,S){const p=prog[S.cid],early=['queued','prefill','reading prompt','starting','sending'].includes(S.phase)||S.phase.startsWith('using');
+  const on=!!p&&early&&S.ttft==null&&(p.stage==='queued'||p.tokens>500);a.pg.hidden=!on;a.live.hidden=on;if(!on)return;
+  const bar=a.pg.querySelector('.bar'),fill=bar.firstChild,left=p.eta==null?null:Math.max(1,Math.ceil(p.eta));
+  if(S.stage!==p.stage){S.stage=p.stage;S.pct=0;fill.style.transition='none';bar.style.setProperty('--v','0%');fill.offsetWidth;fill.style.transition=''}
+  S.pct=Math.max(S.pct,p.pct||0);bar.style.setProperty('--v',S.pct+'%');
+  a.pg.firstChild.textContent=p.stage==='queued'
+    ?`In queue, ${p.ahead} ahead of you · ${left==null?'a speed test is running':'starts in about '+left+'s'}`
+    :`Reading your prompt, ${Math.floor(S.pct)}% · estimated TTFT: ${left}s`}
 function startLive(a,S,tok){
   S.paint=()=>{S.tm=0;if(tok!==viewTok)return;const m=$('#scroll'),near=T.auto&&m.scrollHeight-m.scrollTop-m.clientHeight<160;
     if(S.th){const pre=a.think.querySelector('pre'),atEnd=pre.scrollHeight-pre.scrollTop-pre.clientHeight<40;pre.textContent=S.th;if(atEnd)pre.scrollTop=pre.scrollHeight}   // keep the newest thinking in view
     if(S.out&&(T.stream||S.fin))a.body.innerHTML=md(S.out);if(near)m.scrollTop=m.scrollHeight};
   S.kick=()=>{if(!S.tm)S.tm=setTimeout(S.paint,90)};
-  a.live.hidden=false;const tick=()=>{if(tok!==viewTok||S.fin){endLive(a,S);return}a.liveT.textContent=liveText(S);a.tel.innerHTML=S.ttft!=null?telHTML(liveM(S),true):''};
+  a.live.hidden=false;const tick=()=>{if(tok!==viewTok||S.fin){endLive(a,S);return}a.liveT.textContent=liveText(S);paintProg(a,S);a.tel.innerHTML=S.ttft!=null?telHTML(liveM(S),true):''};
   tick();S.tick=setInterval(tick,300)}
 function hello(e,S){S.phase=e.phase;S.el0=e.elapsed;S.t0=Date.now();S.tokens=Math.max(S.tokens,e.n||0);if(e.tps)S.tps=e.tps;S.tin=e.tin||S.tin;if(e.pp&&e.pp[1])S.pp=e.pp}
 function firstTok(S){if(S.ttft==null){S.ttft=Math.max(0,elapsed(S)-S.tPre);if(S.pp[1]&&S.ttft>0)S.send=S.pp[1]/S.ttft}}
@@ -485,7 +495,7 @@ function handle(e,a,S){const t=e.type;
   else if(t==='error'){S.fin=1;endLive(a,S);S.paint();fail(a,e.error)}}
 async function attach(cid,a,tok,S,r0,tries=0){
   if(tok!==viewTok)return;
-  curS=S;live=true;liveCid=cid;lastByte=S.last=Date.now();S.recon=tries>0;S.stalled=0;updateBtn();
+  curS=S;S.cid=cid;live=true;liveCid=cid;lastByte=S.last=Date.now();S.recon=tries>0;S.stalled=0;updateBtn();
   const sc=new AbortController(),owner=ctl,onv=()=>sc.abort();S.sc=sc;owner.signal.addEventListener('abort',onv);
   const wd=setInterval(()=>{if(Date.now()-lastByte>15000){S.stalled=1;sc.abort()}},3000);   // server sends a keep-alive every 5 s
   const cleanup=()=>{clearInterval(wd);owner.signal.removeEventListener('abort',onv)};
@@ -515,7 +525,7 @@ async function send(){const text=$('#in').value.trim();const sent=att,imgs=att.f
   $('#in').value='';$('#in').style.height='auto';att=[];chips();closeDrawer();view('chat');
   addUser(text||'Please take a look at the attached.',fl,imgs);const a=addAsst(),S=newS();S.recent=1;startLive(a,S,tok);
   live=true;liveCid=cid;updateBtn();
-  try{await api('/api/chat',{method:'POST',signal:ctl.signal,body:JSON.stringify({chat_id:cid,message:text,effort:$('#effort').value,images:imgs,files:fl})});
+  try{await api('/api/chat',{method:'POST',signal:ctl.signal,body:JSON.stringify({chat_id:cid,message:text,effort:$('#effort').value,web:webOn(),images:imgs,files:fl})});
     loadChats();attach(cid,a,tok,S)}
   catch(err){if(err.name==='AbortError')return;
     if(tok!==viewTok)return;S.fin=1;endLive(a,S);live=false;updateBtn();fail(a,err.message);
@@ -554,6 +564,11 @@ async function addFiles(list){for(const f of list){try{
 $('#att').onclick=()=>$('#fi').click();$('#fi').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''};
 $('#in').addEventListener('paste',e=>{const fs=[...e.clipboardData.files].filter(f=>f.type.startsWith('image/'));if(fs.length){e.preventDefault();addFiles(fs)}});
 $('#main').addEventListener('dragover',e=>e.preventDefault());$('#main').addEventListener('drop',e=>{e.preventDefault();addFiles([...e.dataTransfer.files])});
+
+// ---- web search toggle (on by default)
+const webOn=()=>$('#web').getAttribute('aria-pressed')==='true';
+try{$('#web').setAttribute('aria-pressed',localStorage.getItem('web')!=='0')}catch{}
+$('#web').onclick=()=>{const v=!webOn();$('#web').setAttribute('aria-pressed',v);try{localStorage.setItem('web',v?'1':'0')}catch{}};
 
 // ---- report
 $('#rbtn').onclick=()=>{$('#rtext').value='';closeDrawer();$('#rep').showModal()};
