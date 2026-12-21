@@ -94,7 +94,11 @@ async def calibrate(url, tokens, model, lock):
         RUN["msg"] = "Waiting for the current prompt to finish"
         async with lock:      # users queue behind the test so they don't skew it
             async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=600)) as c:
-                for k in range(5):
+                try:      # the probe needs a free slot, so test at most slots-1 background replies
+                    slots = int((await c.get(f"{url}/props")).json()["total_slots"])
+                except Exception:
+                    slots = 5
+                for k in range(min(5, slots)):
                     RUN["msg"] = f"Level {k}: starting {k} background replies"
                     counts = [0] * k
 
